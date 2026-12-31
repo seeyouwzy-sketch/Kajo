@@ -33,7 +33,7 @@ final class DisplayController: NSObject, ObservableObject, NSApplicationDelegate
         guard let current = lastFeed?.visible.first(where: { $0.id == row.id }),
               row.matchesJumpTarget(current) else { return }
         monitor.open(current, via: .original) { issue in
-            guard let issue, issue != .superseded else { return }
+            guard let issue, !issue.silent else { return }
             let alert = NSAlert()
             alert.messageText = issue.message
             alert.runModal()

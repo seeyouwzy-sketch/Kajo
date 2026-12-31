@@ -2,6 +2,7 @@ import Foundation
 
 final class GrokAdapter: AgentStream {
     private(set) var snapshotIssue: SourceIssue?
+    var confirmedHiddenIDs: Set<String> { window?.confirmedHiddenIDs ?? [] }
     let provider: AgentProvider = .grok
     private let home: URL
     private let clock: () -> Date
@@ -23,8 +24,13 @@ final class GrokAdapter: AgentStream {
     }
 
     func open(_ detail: LiveDetail, completion: @escaping (Bool) -> Void) {
-        guard detail.provider == .grok, detail.client == .desktop, detail.targetURL == nil,
-              let window else { completion(false); return }
+        openVerified(detail) { completion($0 == nil) }
+    }
+
+    func openVerified(_ detail: LiveDetail, completion: @escaping (JumpIssue?) -> Void) {
+        guard detail.provider == .grok, detail.client == .desktop, detail.targetURL == nil
+        else { completion(.sourceUnavailable); return }
+        guard let window else { completion(.unavailable); return }
         window.activate(detail.nativeID, completion: completion)
     }
 

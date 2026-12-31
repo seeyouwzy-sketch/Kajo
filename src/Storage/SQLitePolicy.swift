@@ -2,7 +2,7 @@ import Foundation
 import SQLite3
 
 // Each space-separated group is mandatory. "|" lists equivalent columns on supported
-// releases. Optional tables may be absent, but if present must satisfy their contract.
+// releases. An invalid optional table blocks only the features that read it.
 struct SQLiteLayout {
     let label: String
     let required: [String: String]
@@ -26,7 +26,8 @@ struct SQLiteLayout {
     static let history = Self(
         "Codex 历史",
         [
-            "thread_turns": "thread_id turn_id rollout_ordinal status started_at completed_at",
+            "thread_turns": "thread_id turn_id rollout_ordinal status started_at completed_at"
+        ], optional: [
             "thread_items": "thread_id turn_id item_type item_json rollout_ordinal created_at_ms",
         ])
     static let queue = Self("Codex 队列", ["queued_items": "thread_id created_at_ms payload_json"])
@@ -44,14 +45,12 @@ struct SQLiteLayout {
     static let workBuddy = Self(
         "WorkBuddy",
         [
-            "sessions":
-                "id cwd custom_title title status unread last_activity_at updated_at created_at space_id session_settings user_id transport deleted_at visibility",
-            "spaces": "id deleted_at status",
-        ])
+            "sessions": "id cwd status created_at space_id session_settings user_id transport deleted_at visibility"
+        ], optional: ["spaces": "id deleted_at status"])
     static let miniMax = Self(
         "MiniMax",
         [
-            "local_runtime_sessions": "session_id status updated_at_ms|created_at_ms"
+            "local_runtime_sessions": "session_id updated_at_ms|created_at_ms"
         ],
         optional: [
             "local_runtime_projects": "project_id project_kind display_name workspace_dir hidden",
@@ -63,7 +62,7 @@ struct SQLiteLayout {
     static let zcode = Self(
         "ZCode", ["session": "id time_created|time_updated"],
         optional: [
-            "message": "id session_id data", "part": "id message_id data",
+            "message": "session_id", "part": "id message_id data",
             "session_task_link": "child_session_id parent_session_id",
             "turn_usage": "session_id turn_id started_at status",
         ])
@@ -76,149 +75,171 @@ struct SQLiteLayout {
     static let antigravity = Self(
         "Antigravity", [:],
         optional: [
-            "steps": "idx step_type metadata status", "trajectory_metadata_blob": "data", "parent_references": "",
+            "steps": "idx", "trajectory_metadata_blob": "data", "parent_references": "",
         ])
-    // Enumerate only ordinary main-schema tables. Never evaluate a view or a
-    // virtual table from an external store. Table names below are code constants.
-    fileprivate func validate(_ db: OpaquePointer, initializing: Bool = false) throws {
-        func names(_ pragma: String, tables: Bool) throws -> Set<String> {
+
+    fileprivate struct Snapshot {
+        var columns = [String: Set<String>]()
+        var invalid = Set<String>()
+    }
+
+    // Treat absence and a damaged table as distinct. Visibility checks may
+    // tolerate an absent table on older clients but must never trust bad data.
+    fileprivate func validate(_ db: OpaquePointer, initializing: Bool) throws -> Snapshot {
+        var result = Snapshot()
+        func names(_ pragma: String, tables: Bool = false) throws -> Set<String> {
             var stmt: OpaquePointer?
             guard sqlite3_prepare_v2(db, pragma, -1, &stmt, nil) == SQLITE_OK, let stmt else {
                 throw SourceIssue.sqlite(db)
             }
             defer { sqlite3_finalize(stmt) }
-            var result = Set<String>()
+            var names = Set<String>()
             while true {
                 switch sqlite3_step(stmt) {
-                case SQLITE_DONE: return result
+                case SQLITE_DONE: return names
                 case SQLITE_ROW:
+                    guard let text = sqlite3_column_text(stmt, 1) else { continue }
+                    let name = String(cString: text).lowercased()
                     if tables {
                         guard let kind = sqlite3_column_text(stmt, 2), String(cString: kind) == "table" else {
-                            if let key = sqlite3_column_text(stmt, 1) {
-                                let name = String(cString: key).lowercased()
-                                if optional[name] != nil { throw Mismatch(name) }
-                            }
+                            result.invalid.insert(name)
                             continue
                         }
                     }
-                    if let name = sqlite3_column_text(stmt, 1) { result.insert(String(cString: name).lowercased()) }
+                    names.insert(name)
                 default: throw SourceIssue.sqlite(db)
                 }
             }
         }
         let tables = try names("PRAGMA main.table_list", tables: true)
-        // A fresh Antigravity file can have a SQLite header but no committed
-        // schema yet. Reject this scan before any application SQL. Once a table
-        // exists, or after the short creation window, every mismatch is fatal.
-        if initializing && tables.isSubset(of: ["sqlite_schema", "sqlite_master"]) {
+        if initializing && tables.isSubset(of: ["sqlite_schema", "sqlite_master"]) && result.invalid.isEmpty {
             throw SourceIssue.unavailable
         }
-        var checked = 0
+
+        // Names in the PRAGMA come only from the compile-time layout.
         for (table, pattern) in required.merging(optional, uniquingKeysWith: { a, _ in a }) {
             guard tables.contains(table) else {
-                if required[table] != nil { throw Mismatch(table) }
+                if required[table] != nil { throw SourceIssue.incompatible }
                 continue
             }
-            let fields = try names("PRAGMA main.table_info(\(table))", tables: false)
-            for group in pattern.lowercased().split(separator: " ") {
-                guard group.split(separator: "|").contains(where: { fields.contains(String($0)) }) else {
-                    throw Mismatch("\(table).\(group)")
+            do {
+                let fields = try names("PRAGMA main.table_info(\(table))")
+                for group in pattern.lowercased().split(separator: " ") {
+                    guard group.split(separator: "|").contains(where: { fields.contains(String($0)) }) else {
+                        throw SourceIssue.incompatible
+                    }
                 }
-            }
-            if table == "tasks", tables.isSuperset(of: ["projects", "project_roots"]), optional["project_roots"] != nil
-            {
-                for column in ["project_id", "host_id", "archived", "deleted", "cli_deleted"]
-                where !fields.contains(column) {
-                    throw Mismatch("tasks." + column)
+                if table == "threads", fields.contains("creator_user_id") != fields.contains("creator_account_id") {
+                    throw SourceIssue.incompatible
                 }
+                result.columns[table] = fields
+            } catch {
+                guard optional[table] != nil else { throw error }
+                result.invalid.insert(table)
             }
-            if table == "threads", fields.contains("creator_user_id") != fields.contains("creator_account_id") {
-                throw Mismatch("threads.creator_user_id/creator_account_id")
-            }
-            checked += 1
         }
-        if checked == 0 { throw Mismatch("无兼容表") }
-    }
-    struct Mismatch: Error {
-        let field: String
-        init(_ field: String) { self.field = field }
+        guard !result.columns.isEmpty else { throw SourceIssue.incompatible }
+        return result
     }
 }
 
-// Process-wide, including background readers and statements prepared before the
-// failure. Keep a read transaction open from schema inspection through the last row.
+// Each read transaction owns its own validated schema. This lock protects
+// only the map; it never spans SQLite calls, file access or a caller's work.
 enum SQLitePolicy {
     private static let lock = NSLock()
-    private static var approved = Set<OpaquePointer>()
-    private static var failure: (SQLiteLayout, URL, String)?
-    static var warning: String? {
-        lock.withLock { failure.map { "\($0.0.label) 结构不兼容（\($0.2)）· 已暂停全部 SQLite 查询" } }
+    private static var approved = [OpaquePointer: SQLiteLayout.Snapshot]()
+
+    static func hasTable(_ db: OpaquePointer, _ table: String) -> Bool {
+        let name = table.lowercased()
+        return lock.withLock { approved[db]?.columns[name] != nil }
     }
-    static var allowed: Bool { lock.withLock { failure == nil } }
+
+    static func invalidTable(_ db: OpaquePointer, _ table: String) -> Bool {
+        let name = table.lowercased()
+        return lock.withLock { approved[db]?.invalid.contains(name) == true }
+    }
+
+    static func columns(_ db: OpaquePointer, _ table: String) -> Set<String> {
+        let name = table.lowercased()
+        return lock.withLock { approved[db]?.columns[name] ?? [] }
+    }
 
     static func verify(_ db: OpaquePointer, _ schema: SQLiteLayout, _ source: URL) throws {
-        try lock.withLock {
-            guard failure == nil else { throw SourceIssue.incompatible }
-            if sqlite3_get_autocommit(db) != 0, sqlite3_exec(db, "BEGIN", nil, nil, nil) != SQLITE_OK {
-                throw SourceIssue.sqlite(db)
-            }
-            approved.remove(db)
-            do {
-                let initializing = schema.label == SQLiteLayout.antigravity.label &&
-                    (try? source.resourceValues(forKeys: [.creationDateKey]).creationDate)
-                        .map { (-15...1).contains($0.timeIntervalSinceNow) } == true
-                try schema.validate(db, initializing: initializing)
-                approved.insert(db)
-            } catch let mismatch as SQLiteLayout.Mismatch {
-                approved.removeAll()
-                failure = (schema, source, mismatch.field)
-                throw SourceIssue.incompatible
-            }
+        let start = sqlite3_get_autocommit(db) != 0
+        if start {
+            _ = lock.withLock { approved.removeValue(forKey: db) }
+            sqlite3_set_authorizer(db, nil, nil)
+            guard sqlite3_exec(db, "BEGIN", nil, nil, nil) == SQLITE_OK else { throw SourceIssue.sqlite(db) }
         }
-    }
-
-    // Only an explicit user retry can reopen a failed source. No other business
-    // statement runs until that same contract passes on a fresh snapshot.
-    static func recheck() {
-        guard let (schema, url, _) = lock.withLock({ failure }) else { return }
-        guard let db = ReadOnlySQLiteConnection(url: url, rechecking: true) else { return }
-        defer { db.close() }
-        lock.withLock {
-            guard failure?.1 == url, sqlite3_exec(db.handle, "BEGIN", nil, nil, nil) == SQLITE_OK,
-                (try? schema.validate(db.handle)) != nil
-            else { return }
-            failure = nil
+        let initializing = schema.label == SQLiteLayout.antigravity.label &&
+            (try? source.resourceValues(forKeys: [.creationDateKey]).creationDate)
+                .map { (-15...1).contains($0.timeIntervalSinceNow) } == true
+        let snapshot: SQLiteLayout.Snapshot
+        do {
+            snapshot = try schema.validate(db, initializing: initializing)
+        } catch {
+            if start { sqlite3_exec(db, "ROLLBACK", nil, nil, nil) }
+            throw error
         }
+        // Let SQLite resolve dependencies, including joins and aliases. Never
+        // evaluate a view or accept an optional table by its name alone.
+        let result = sqlite3_set_authorizer(db, { context, action, first, second, database, origin in
+            guard let context else { return SQLITE_DENY }
+            let db = OpaquePointer(context)
+            // SQLite supplies a CTE or view name as origin. Reject views and
+            // allow the reader's own CTEs, whose dependencies are checked too.
+            if let origin, SQLitePolicy.invalidTable(db, String(cString: origin)) { return SQLITE_DENY }
+            switch action {
+            case SQLITE_READ:
+                // Reads of constants (SELECT 1 FROM ...) omit the schema.
+                guard let first else { return SQLITE_DENY }
+                if let database, String(cString: database) != "main" { return SQLITE_DENY }
+                let name = String(cString: first).lowercased()
+                if name == "sqlite_master" || name == "sqlite_schema" || name == "json_each" { return SQLITE_OK }
+                return SQLitePolicy.hasTable(db, name) ? SQLITE_OK : SQLITE_DENY
+            case SQLITE_PRAGMA:
+                guard let first else { return SQLITE_DENY }
+                switch String(cString: first).lowercased() {
+                case "table_list": return SQLITE_OK
+                case "table_info":
+                    guard let second, !SQLitePolicy.invalidTable(db, String(cString: second)) else { return SQLITE_DENY }
+                    return SQLITE_OK
+                default: return SQLITE_DENY
+                }
+            case SQLITE_SELECT, SQLITE_FUNCTION, SQLITE_RECURSIVE:
+                return SQLITE_OK
+            default: return SQLITE_DENY
+            }
+        }, UnsafeMutableRawPointer(db))
+        guard result == SQLITE_OK else { throw SourceIssue.sqlite(db) }
+        lock.withLock { approved[db] = snapshot }
     }
 
     static func prepare(
         _ db: OpaquePointer?, _ sql: String, _ length: Int32,
         _ stmt: UnsafeMutablePointer<OpaquePointer?>?, _ tail: UnsafeMutablePointer<UnsafePointer<CChar>?>?
     ) -> Int32 {
-        lock.withLock {
-            guard failure == nil, let db, approved.contains(db), sqlite3_get_autocommit(db) == 0 else {
-                return SQLITE_ABORT
-            }
-            return sqlite3_prepare_v2(db, sql, length, stmt, tail)
+        guard let db, let stmt, lock.withLock({ approved[db] != nil }), sqlite3_get_autocommit(db) == 0 else {
+            return SQLITE_ABORT
         }
+        let code = sqlite3_prepare_v2(db, sql, length, stmt, tail)
+        if code == SQLITE_OK, let prepared = stmt.pointee, sqlite3_stmt_readonly(prepared) == 0 {
+            sqlite3_finalize(prepared)
+            stmt.pointee = nil
+            return SQLITE_AUTH
+        }
+        return code
     }
+
     static func step(_ stmt: OpaquePointer?) -> Int32 {
-        lock.withLock {
-            guard failure == nil, let stmt, let db = sqlite3_db_handle(stmt), approved.contains(db),
-                sqlite3_get_autocommit(db) == 0
-            else { return SQLITE_ABORT }
-            return sqlite3_step(stmt)
-        }
+        guard let stmt, let db = sqlite3_db_handle(stmt), lock.withLock({ approved[db] != nil }),
+              sqlite3_get_autocommit(db) == 0, sqlite3_stmt_readonly(stmt) != 0 else { return SQLITE_ABORT }
+        return sqlite3_step(stmt)
     }
 
     static func close(_ db: OpaquePointer?) {
         guard let db else { return }
-        _ = lock.withLock { approved.remove(db) }
+        _ = lock.withLock { approved.removeValue(forKey: db) }
         sqlite3_close(db)
-    }
-
-    static func resetFixture() {
-        precondition(CommandLine.arguments.contains("--offline"))
-        lock.withLock { failure = nil }
     }
 }

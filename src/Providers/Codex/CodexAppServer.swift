@@ -12,6 +12,8 @@ final class CodexAppServer {
     private var metadata = [String: Object]()
     private var parentsWithChildren = [String: Bool]()
     private var rescan = Date.distantPast
+    // Even a rejected list entry must not be re-imported from a stale SQLite snapshot.
+    private(set) var listed = Set<String>()
     private(set) var visible = Set<String>()
     private(set) var active = Set<String>()
     private(set) var partial = false
@@ -119,21 +121,36 @@ final class CodexAppServer {
         return try resolve(row, id: id)
     }
 
-    private func resolve(_ original: Object, id: String) throws -> Object {
+    private func resolve(_ original: Object, id: String) throws -> Object? {
+        guard !CodexSessionAdmission.disqualified(original) else {
+            metadata[id] = nil
+            return nil
+        }
         var row = original
-        if !(row["originator"] is String) || !(row["name"] is String) {
+        let needsSource = !(row["threadSource"] is String)
+        let needsDisplay = !(row["originator"] is String) || !(row["name"] is String)
+        if needsSource || needsDisplay {
             let info: Object
-            if let known = metadata[id], known["updatedAt"] as? Int == row["updatedAt"] as? Int {
+            // Creation source is immutable per thread. Retry unknown evidence
+            // on revision changes, and keep display fields revision-scoped.
+            if let known = metadata[id],
+               (!needsDisplay && known["threadSource"] is String
+                || known["updatedAt"] as? Int == row["updatedAt"] as? Int) {
                 info = known
             } else {
-                guard let detail = try read("thread/read", ["threadId": id])["thread"] as? Object,
+                guard let detail = try read("thread/read", ["threadId": id, "includeTurns": false])["thread"] as? Object,
                     detail["id"] as? String == id
                 else { throw SourceIssue.incompatible }
-                info = detail.filter { ["name", "originator", "updatedAt", "source"].contains($0.key) }
+                info = detail.filter { ["name", "originator", "updatedAt", "threadSource", "source",
+                                        "ephemeral", "parentThreadId", "archived"].contains($0.key) }
                 metadata[id] = info
             }
-            for key in ["originator", "name"] where !(row[key] is String) { row[key] = info[key] }
+            guard !CodexSessionAdmission.disqualified(info) else { return nil }
+            for key in ["originator", "name", "threadSource"] where !(row[key] is String) {
+                row[key] = info[key]
+            }
         }
+        guard CodexSessionAdmission.userCreated(row["threadSource"] as? String) else { return nil }
         return row
     }
 
@@ -184,13 +201,15 @@ final class CodexAppServer {
         }
         if full { rescan = Date().addingTimeInterval(30) }
         parentsWithChildren = nextChildren
+        listed = Set(byID.keys)
         metadata = metadata.filter { byID[$0.key] != nil }
         var records = [CodexRecord]()
         for (id, raw) in byID {
-            guard !(raw["parentThreadId"] is String), raw["ephemeral"] as? Bool != true,
-                !((raw["threadSource"] as? String ?? "").lowercased().contains("subagent"))
-            else { continue }
-            guard let row = try? resolve(raw, id: id) else {
+            let row: Object
+            do {
+                guard let resolved = try resolve(raw, id: id) else { continue }
+                row = resolved
+            } catch {
                 partial = true
                 continue
             }
@@ -232,7 +251,6 @@ final class CodexAppServer {
             }
             let desktop =
                 native && source == "vscode" && !(row["attachedToThreadId"] is String)
-                && ["", "user", "agent_created_thread"].contains(row["threadSource"] as? String ?? "")
             records.append(
                 CodexRecord(
                     id: id, client: client, title: name, cwd: row["cwd"] as? String ?? "",
@@ -242,7 +260,7 @@ final class CodexAppServer {
                     revision: receipt?["revision"] as? String))
         }
         visible = Set(records.map(\.id))
-        active = loaded
+        active = loaded.intersection(visible)
         if records.contains(where: { $0.projectID != nil }), Date() >= projectRefresh {
             var roots = [String: ProjectRoot]()
             do {
@@ -254,9 +272,12 @@ final class CodexAppServer {
                         roots[id] = root
                     }
                 }
-            } catch { roots.removeAll() }
+                projectRefresh = Date().addingTimeInterval(3)
+            } catch {
+                roots.removeAll()
+                projectRefresh = .distantPast
+            }
             projects = roots
-            projectRefresh = Date().addingTimeInterval(3)
         }
         return records.sorted { $0.updated == $1.updated ? $0.id < $1.id : $0.updated > $1.updated }
     }

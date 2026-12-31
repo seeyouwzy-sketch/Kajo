@@ -96,14 +96,14 @@ struct TurnAnswer: Equatable {
       }
     } catch is CancellationError {return nil}
     catch { /* Older history stores can lack item pagination. */ }
-    guard !cancelled(), SQLitePolicy.allowed, let records=try? CodexCatalog(home:home).load(managers:scope),!cancelled(),
+    guard !cancelled(), let records=try? CodexCatalog(home:home).load(managers:scope),!cancelled(),
           let record=records.first(where:{$0.id==live.nativeID && $0.client==live.client}) else{return nil}
     if let history=try? CodexHistory(home:home),
        let items=try? history.publicReplies(record.id,turnID:turn,cancelled:cancelled) {
       let result=TurnAnswer(items,partial:false)
       if result.matches(row) {return result}
     }
-    guard !cancelled(),SQLitePolicy.allowed else{return nil}
+    guard !cancelled() else{return nil}
     let event=CodexRollout(expandedTurn:turn).read(record.rollout)
     guard event.id==turn,!event.phase.isWaiting else{return nil}
     let result=TurnAnswer(event.replies.messages,partial:true)

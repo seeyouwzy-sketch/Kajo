@@ -327,12 +327,14 @@ struct KimiWire {
         let waiting = pending.last { $0.phase.verifiedWait(since: $0.at, now: now).isWaiting }
         let summary = waiting?.text ?? ""
         let source = (state["clientKind"] as? String).flatMap(AgentClient.init(rawValue:)) ?? client
-        return AgentSession(provider: .kimi, id: id, client: source,
+        var session = AgentSession(provider: .kimi, id: id, client: source,
                             title: name ?? firstPrompt, cwd: state["cwd"] as? String ?? cwd ?? "",
                             turnID: turn, phase: waiting?.phase ?? (stale || !pending.isEmpty ? .unknown : phase),
                             message: summary.isEmpty ? Self.clean(message) : summary, read: .unknown,
                             started: started, updated: waiting?.at ?? date,
                             targetURL: KimiAdapter.desktopLink(id, state: state)?.absoluteString, prompt: userPrompt,
                             activity: activity, waitingSince: waiting?.at)
+        session.waitingRequest = waiting.map { HookPulse.digest($0.id) }
+        return session
     }
 }

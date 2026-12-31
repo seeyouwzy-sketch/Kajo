@@ -38,28 +38,33 @@ func codexHandler(_ url:URL)->URL? {
 final class LiveMonitor: NSObject {
   private unowned let displays: DisplayController
   private let adapter: MultiAgentAdapter
-  // Source scans own their adapters on queue. The delivery queue owns the
-  // in-memory event feed, last immutable supplement and local receipts.
+  // Each provider has its own scan queue. Only lightweight snapshot merges,
+  // Hook updates and local acknowledgements are ordered on delivery.
   private let delivery = DispatchQueue(label:"Kajo.Delivery", qos:.userInitiated)
   private var official = OfficialSessions(history:.live)
   private var supplemental: MultiAgentSnapshot
   private var links = ProjectLinks()
   private var excluded = Set<String>()
   private var darkAppearance = false
-  private let projection = LiveProjection(receiptsAt: ConfigPatchManager.defaultSupportRoot()
-    .appendingPathComponent("read-receipts.json"))
-  private let queue = DispatchQueue(label: "Kajo.LiveMonitor", qos: .utility)
-  private let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+  private let projection: LiveProjection
+  private let projectIndexes: ProjectIndexes
+  private lazy var polling = LivePolling(adapters: adapter.adapters, delivery: delivery, projects: projectIndexes) {
+    [weak self] snapshot, projects, hidden in
+    guard let self else { return }
+    self.supplemental = snapshot
+    self.links = projects
+    self.excluded = hidden
+    self.publish(immediate: nil)
+  }
+  private lazy var item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
   private let status = NSMenuItem()
+  var statusTitle: String { status.title }
   private let configMenuItem = NSMenuItem()
   private let configManager = ConfigPatchManager()
   private var configWindow: ConfigLedgerWindow?
   private var kimiStatus = KimiConnection()
   private var timer: Timer?
   private let hooks = CodexHook()
-  private var polling = false
-  private var scopedPoll = false
-  private var requestedRefresh = false
   private var providerPipe: DispatchSourceRead?
   private lazy var acp=ACPMenu { [weak self] provider,index in
     guard let self else{return}
@@ -79,38 +84,42 @@ final class LiveMonitor: NSObject {
     DispatchQueue.main.asyncAfter(deadline:.now()+0.12) { [weak self] in
       guard let self else{return}
       self.scheduledHook=false
-      if !self.polling && !self.pendingProviders.isEmpty {self.poll(only:self.pendingProviders)}
+      let pending = self.pendingProviders
+      self.pendingProviders.removeAll()
+      if !pending.isEmpty { self.poll(only: pending) }
     }
   }
 
   deinit {providerPipe?.cancel()}
-  private let projectIndexes = ProjectIndexes()
   private var statuses = [ProviderSnapshotStatus]()
   private var unsavedReceipts = false
 
   func updateStatus() {
     var parts = statuses.compactMap { $0.summary }
-    if let warning = SQLitePolicy.warning { parts.insert(warning,at:0) }
     if unsavedReceipts { parts.insert("已读记录未保存", at: 0) }
     status.title = parts.isEmpty ? "暂无活跃会话" : parts.joined(separator: " · ")
   }
 
-  init(displays: DisplayController, adapters: [AgentAdapter] = AdapterRegistry.makeLiveAdapters()) {
+  init(displays: DisplayController, adapters: [AgentAdapter] = AdapterRegistry.makeLiveAdapters(),
+       projects: ProjectIndexes = ProjectIndexes(),
+       receiptsAt: URL? = ConfigPatchManager.defaultSupportRoot().appendingPathComponent("read-receipts.json")) {
     self.displays = displays
     self.adapter = MultiAgentAdapter(adapters: adapters)
-    supplemental = MultiAgentSnapshot(sessions:[],statuses:adapters.map {
-      ProviderSnapshotStatus(provider:$0.provider,count:0,desktopCount:0,cliCount:0,issue:nil)
-    })
-    darkAppearance = NSApp.effectiveAppearance.bestMatch(from:[.darkAqua,.aqua]) == .darkAqua
+    self.projectIndexes = projects
+    self.projection = LiveProjection(receiptsAt: receiptsAt)
+    supplemental = SessionSamples(providers: adapters.map(\.provider)).snapshot(sampled: [])
+    darkAppearance = NSApp?.effectiveAppearance.bestMatch(from:[.darkAqua,.aqua]) == .darkAqua
   }
 
   func start() {
+    // Instantiate the poller before any background event can arrive.
+    _ = polling
     let menu = NSMenu()
     item.button?.title = "Kajo"
     status.title = "正在读取本机会话…"
     menu.addItem(status)
     displays.installMenu(in:menu)
-    menu.addItem(withTitle:"重新校验并刷新",action:#selector(retrySources),keyEquivalent:"r").target = self
+    menu.addItem(withTitle:"刷新会话",action:#selector(refresh),keyEquivalent:"r").target = self
     configMenuItem.action = #selector(openConfigLedger)
     configMenuItem.target = self
     updateConfigMenuTitle()
@@ -122,35 +131,38 @@ final class LiveMonitor: NSObject {
     providerPipe=ProviderHook.observe(queue:DispatchQueue(label:"Kajo.HookInbox", qos:.userInitiated)) { [weak self] batch in
       guard let self else{return}
       let providers=Set(batch.compactMap(\.provider))
-      self.delivery.async {
-        self.official.receive(batch)
-        self.publish(immediate:providers)
-      }
-      if providers.contains(.grok) {
-        self.queue.async { (self.adapter.adapter(for:.grok) as? GrokAdapter)?.receive(batch, now:Date()) }
-      }
+      self.receiveHooks(batch)
       DispatchQueue.main.async { [weak self] in
         self?.acp.notify(providers)
         self?.wake(providers)
       }
     }
-    // Observe Codex refreshes independently of the shared provider inbox.
     hooks.observe { [weak self] discover in
       guard let self else { return }
-      if discover { self.queue.async { (self.adapter.adapter(for:.codex) as? CodexAdapter)?.hookRefresh() } }
-      if self.polling {self.wake([.codex])} else {self.poll(only:[.codex])}
+      if discover { self.polling.updateCodex { $0.hookRefresh() } }
+      self.poll(only: [.codex])
     }
     refresh()
     let interval: TimeInterval = 1
     let poll = Timer(fire: Date(timeIntervalSinceNow: interval), interval: interval, repeats: true) {
       [weak self] _ in
-      guard let self else{return}
-      if self.scopedPoll {self.requestedRefresh=true} else {self.poll()}
+      self?.poll()
     }
     poll.tolerance = 0.1
-    // Regular ticks skip overlapping scans, including during menu tracking.
+    // A busy source coalesces its own ticks. Others keep the one-second cadence.
     RunLoop.main.add(poll, forMode: .common)
     timer = poll
+  }
+
+  // An independent event may reach the display before any native scan finishes.
+  func receiveHooks(_ batch: [HookPulse]) {
+    delivery.async { [weak self] in
+      guard let self else { return }
+      let now = Date()
+      self.polling.received(batch, at: now)
+      self.official.receive(batch, now: now)
+      self.publish(immediate: Set(batch.compactMap(\.provider)))
+    }
   }
 
   private func updateConfigMenuTitle() {
@@ -206,44 +218,12 @@ final class LiveMonitor: NSObject {
     delivery.sync { projection.receipts.flush() }
   }
 
-  @objc private func retrySources() {
-    queue.async { [weak self] in
-      SQLitePolicy.recheck()
-      DispatchQueue.main.async { [weak self] in self?.updateStatus(); self?.refresh() }
-    }
-  }
+  @objc func refresh() { poll() }
 
-  @objc func refresh() {
-    // A click can finish while a scan is projecting. Honour one explicit
-    // refresh after the queued receipt, even if the timer is still busy.
-    if polling { requestedRefresh = true; return }
-    poll()
-  }
-
-  private func poll(only requested:Set<AgentProvider>? = nil) {
-    guard !polling else { return }
-    let only=requested.map{$0.union(pendingProviders)}
-    pendingProviders.removeAll()
-    scopedPoll=only != nil
-    polling = true
-    let dark = NSApp.effectiveAppearance.bestMatch(from:[.darkAqua,.aqua]) == .darkAqua
-    queue.async { [weak self] in
-      guard let self else { return }
-      let (snapshot, projects) = self.adapter.snapshotWithProjects(self.projectIndexes.managers(),only:only) { self.projectIndexes.legacyProjects() }
-      if let codex = self.adapter.adapter(for:.codex) as? CodexAdapter {
-        codex.watchAnswers(in:snapshot,on:self.queue) { [weak self] in
-          DispatchQueue.main.async { [weak self] in self?.refresh() }
-        }
-      }
-      let hidden = (self.adapter.adapter(for:.codex) as? CodexAdapter)?.excludedIDs ?? []
-      self.delivery.async {
-        self.supplemental = snapshot
-        self.links = projects
-        self.excluded = hidden
-        self.darkAppearance = dark
-        self.publish(immediate:nil)
-      }
-    }
+  private func poll(only: Set<AgentProvider>? = nil) {
+    let dark = NSApp?.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+    delivery.async { [weak self] in self?.darkAppearance = dark }
+    polling.poll(only: only)
   }
 
   private func publish(immediate:Set<AgentProvider>?) {
@@ -259,16 +239,7 @@ final class LiveMonitor: NSObject {
         self.statuses = statuses
         self.unsavedReceipts = unsaved
         if let feed { self.displays.receive(feed) }
-        if changed || !SQLitePolicy.allowed { self.updateStatus() }
-        guard immediate == nil else {return}
-        self.polling = false
-        self.scopedPoll = false
-        if self.requestedRefresh {
-          self.requestedRefresh = false
-          self.poll()
-        } else if !self.pendingProviders.isEmpty && !self.scheduledHook {
-          self.poll(only:self.pendingProviders)
-        }
+        if changed { self.updateStatus() }
       }
   }
 }

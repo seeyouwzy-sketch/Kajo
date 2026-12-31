@@ -3,11 +3,16 @@ import Darwin
 
 final class AntigravityAdapter: AgentAdapter {
     private(set) var snapshotIssue: SourceIssue?
+    private(set) var confirmedHiddenIDs = Set<String>()
     let provider: AgentProvider = .antigravity
     private static let folders = ["antigravity", "antigravity-ide", "antigravity-cli", "antigravity-agent-hud"]
     private let home: URL
     private let snapshots: AntigravityWAL
     private var cache = [URL: (AntigravityStamp, AntigravityTurn)]()
+    // A missing database or note does not undo previously verified exclusion.
+    // Scope each ID to its client. Never cache a task state or reply here.
+    private var childIDs = Set<String>()
+    private var archivedIDs = Set<String>()
 
     convenience init() {
         self.init(home: Self.profile(base: FileManager.default.homeDirectoryForCurrentUser,
@@ -46,6 +51,7 @@ final class AntigravityAdapter: AgentAdapter {
         var documents = [String: HistoryDocument]()
         snapshotIssue = nil
         var sessions = [String: AgentSession]()
+        var hidden = Set<String>()
         var next = [URL: (AntigravityStamp, AntigravityTurn)]()
         let now = Date()
         for folder in Self.folders {
@@ -59,14 +65,27 @@ final class AntigravityAdapter: AgentAdapter {
             }
             sessionLoop: for id in ids where Self.validID(id) {
                 if let history, !history.wants(id, client: client) { continue }
+                let key = folder + "/" + id
                 let note = AntigravityNote(root.appendingPathComponent("annotations/\(id).pbtxt"))
-                guard !note.archived else { continue }
+                if note.archived {
+                    if history == nil { archivedIDs.insert(key) }
+                    hidden.insert(id)
+                    continue
+                }
+                if !note.available && archivedIDs.contains(key) { snapshotIssue = .partial; continue }
+                if history == nil { archivedIDs.remove(key) }
                 let database = databases.appendingPathComponent("\(id).db")
                 guard let db = try? AntigravityMetadata(database, snapshots: snapshots) else {
                     snapshotIssue = .partial
                     continue
                 }
-                guard !db.child else { continue }
+                if db.child {
+                    if history == nil { childIDs.insert(key) }
+                    hidden.insert(id)
+                    continue
+                }
+                if !db.hasDatabase && childIDs.contains(key) { snapshotIssue = .partial; continue }
+                if history == nil { childIDs.remove(key) }
                 let logs = brain.appendingPathComponent("\(id)/.system_generated/logs")
                 var turn = AntigravityTurn()
                 var document: HistoryDocument?
@@ -89,7 +108,8 @@ final class AntigravityAdapter: AgentAdapter {
                     if turn.updated != nil || turn.excluded { break }
                 }
                 if client == .desktop { turn.reconcileWait(stepIndex: db.waitingStep, updatedAt: db.updated) }
-                guard !turn.excluded, let updated = turn.updated ?? db.updated else { continue }
+                guard !turn.excluded else { hidden.insert(id); continue }
+                guard let updated = turn.updated ?? db.updated else { continue }
                 var phase = turn.phase.verifiedWait(since: turn.requestedAt, now: now)
                 if phase == .running && now.timeIntervalSince(updated) > 1800 { phase = .unknown }
                 let receiptTime = phase == .completed ? turn.visibleAt ?? updated : updated
@@ -109,7 +129,10 @@ final class AntigravityAdapter: AgentAdapter {
         }
         if let history {
             for (id, document) in documents where !history.cancelled() { history.emit(id, document) }
-        } else { cache = next }
+        } else {
+            confirmedHiddenIDs = hidden.subtracting(sessions.keys)
+            cache = next
+        }
         return sessions.values.sorted { $0.updated == $1.updated ? $0.id < $1.id : $0.updated > $1.updated }
     }
 

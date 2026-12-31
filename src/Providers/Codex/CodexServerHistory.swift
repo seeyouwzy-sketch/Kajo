@@ -39,7 +39,7 @@ extension CodexAppServer {
             // Don't evade the existing per-connection budget by repeatedly
             // reconnecting to fetch tool payloads for one long search result.
             // SQLite can select just the two visible message roles in this case.
-            if bulk, page["nextCursor"] is String, SQLitePolicy.allowed,
+            if bulk, page["nextCursor"] is String,
                 received - initial > CodexControlSocket.readBudget
             {
                 throw SourceIssue.partial
@@ -55,7 +55,9 @@ extension CodexAppServer {
         }
     }
 
-    func latest(_ id: String) throws -> CodexTurn {
+    // Display callers can still use a verified header when an item page
+    // fails. An action must also require the complete page.
+    func latestPage(_ id: String) throws -> (turn: CodexTurn, complete: Bool) {
         let page = try read("thread/turns/list", ["threadId": id, "limit": 1, "itemsView": "summary"])
         guard let row = (page["data"] as? [Object])?.first,
             let key = row["id"] as? String, !key.isEmpty
@@ -104,44 +106,61 @@ extension CodexAppServer {
             }
         }
         let preview = row["items"] as? [Object] ?? []
-        if phase.isActive || !preview.contains(where: { Self.publicText($0) != nil }) {
-            try items(id, turn: key, cancelled: { false }) { _, item, date in append(item, at: date) }
-        } else {
-            for item in preview {
-                append(item, at: Self.time(item["startedAtMs"], scale: 1000))
-            }
-            // Summary is the opening prompt. A user may have steered the same
-            // turn several times. Look back to the last genuine user item.
-            var args: Object = [
-                "threadId": id, "turnId": key, "sortDirection": "desc", "limit": 48, "deferImages": true,
-                "deferOutput": ["commandExecution": true, "mcpToolCall": true],
-            ]
-            var seen = Set<String>()
-            findPrompt: while true {
-                let batch = try read("thread/items/list", args)
-                guard let entries = batch["data"] as? [Object] else { throw SourceIssue.incompatible }
-                for entry in entries {
-                    guard entry["turnId"] as? String == key, let item = entry["item"] as? Object else {
-                        throw SourceIssue.incompatible
-                    }
-                    for text in Self.input(item).reversed() {
-                        let clean = CardContent.request(text)
-                        if !clean.isEmpty {
-                            prompt = clean
-                            break findPrompt
+        var complete = true
+        do {
+            if phase.isActive || !preview.contains(where: { Self.publicText($0) != nil }) {
+                try items(id, turn: key, cancelled: { false }) { _, item, date in append(item, at: date) }
+            } else {
+                for item in preview {
+                    append(item, at: Self.time(item["startedAtMs"], scale: 1000))
+                }
+                // Summary is the opening prompt. A user may have steered the same
+                // turn several times. Look back to the last genuine user item.
+                var args: Object = [
+                    "threadId": id, "turnId": key, "sortDirection": "desc", "limit": 48, "deferImages": true,
+                    "deferOutput": ["commandExecution": true, "mcpToolCall": true],
+                ]
+                var seen = Set<String>()
+                findPrompt: while true {
+                    let batch = try read("thread/items/list", args)
+                    guard let entries = batch["data"] as? [Object] else { throw SourceIssue.incompatible }
+                    for entry in entries {
+                        guard entry["turnId"] as? String == key, let item = entry["item"] as? Object else {
+                            throw SourceIssue.incompatible
+                        }
+                        for text in Self.input(item).reversed() {
+                            let clean = CardContent.request(text)
+                            if !clean.isEmpty {
+                                prompt = clean
+                                break findPrompt
+                            }
                         }
                     }
+                    guard let next = batch["nextCursor"] as? String else { break }
+                    guard seen.insert(next).inserted, seen.count < 128 else { throw SourceIssue.partial }
+                    args["cursor"] = next
                 }
-                guard let next = batch["nextCursor"] as? String else { break }
-                guard seen.insert(next).inserted, seen.count < 128 else { throw SourceIssue.partial }
-                args["cursor"] = next
+            }
+        } catch {
+            // An interrupted item page cannot establish a pending question or
+            // replace the turn ID. Retain only what the summary itself proves.
+            complete = false
+            update = Self.time(row["completedAt"]) ?? start
+            prompt = nil
+            summary = nil
+            final = false
+            replies = ReplyStream()
+            questions = CodexQuestions()
+            for item in preview where Self.publicText(item) != nil || item["type"] as? String == "userMessage" {
+                append(item, at: Self.time(item["startedAtMs"], scale: 1000))
             }
         }
         let last = replies.messages.last
-        return CodexTurn(
+        let turn = CodexTurn(
             id: key, phase: phase, message: last?.text ?? "", started: start, updated: update,
             prompt: prompt, summary: final ? nil : summary, isFinal: final,
             asyncQuestions: questions, messageID: last?.id, replies: replies)
+        return (turn, complete)
     }
 
     func history(_ id: String, cancelled: () -> Bool, bulk: Bool = false) throws -> HistoryDocument {

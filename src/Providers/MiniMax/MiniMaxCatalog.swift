@@ -8,34 +8,13 @@ extension MiniMaxFiles {
 
     func loadIndex(into records: inout [String: MiniMaxRecord], now: Date, history: HistoryBatch? = nil) -> Bool {
         let path = indexPath
-        guard SQLitePolicy.allowed, fileStatus(path) == .regular else { return false }
-        let wal = fileStatus(path + "-wal")
-        guard wal != .unsafe, fileStatus(path + "-shm") != .unsafe,
-              fileStatus(path + "-journal") == .missing else { return false }
-
-        // SQLite normally opens shared memory for writing even with READONLY.
-        // With no WAL, even a mode=ro connection can create one. Read that checkpoint
-        // immutably. With a WAL, use the Unix VFS's read-only SHM mode for live frames.
-        let mode = wal == .missing ? "immutable=1" : "readonly_shm=1"
-        let uri = URL(fileURLWithPath: path).absoluteString + "?mode=ro&" + mode
-        var handle: OpaquePointer?
-        let flags = SQLITE_OPEN_READONLY | SQLITE_OPEN_URI | SQLITE_OPEN_NOFOLLOW | SQLITE_OPEN_FULLMUTEX
-        guard sqlite3_open_v2(uri, &handle, flags, nil) == SQLITE_OK, let handle else {
-            SQLitePolicy.close(handle)
-            return false
-        }
-        let mapping = wal == .regular ? MiniMaxReadOnlyMapping(handle) : nil
-        defer {
-            SQLitePolicy.close(handle)
-            withExtendedLifetime(mapping) {}
-        }
-        guard wal == .missing || mapping != nil else { return false }
-        sqlite3_busy_timeout(handle, 200)
-        sqlite3_limit(handle, SQLITE_LIMIT_LENGTH, 16 * 1024 * 1024)
-        guard sqlite3_exec(handle, "PRAGMA query_only=ON; PRAGMA trusted_schema=OFF; PRAGMA temp_store=MEMORY; BEGIN",
-                           nil, nil, nil) == SQLITE_OK else { return false }
-        guard (try? SQLitePolicy.verify(handle,.miniMax,URL(fileURLWithPath:path))) != nil else { return false }
-        let db = MiniMaxCatalog(handle)
+        let url = URL(fileURLWithPath: path)
+        guard fileStatus(path) == .regular, fileStatus(path + "-wal") != .unsafe,
+              fileStatus(path + "-shm") != .unsafe, fileStatus(path + "-journal") == .missing,
+              let connection = ReadOnlySQLiteConnection(url: url) else { return false }
+        defer { connection.close() }
+        guard (try? SQLitePolicy.verify(connection.handle, .miniMax, url)) != nil else { return false }
+        let db = MiniMaxCatalog(connection.handle)
         guard let rows = db.sessions() else { return false }
         let projects = history == nil ? db.namedProjects() : [:]
         for row in rows {
@@ -46,6 +25,11 @@ extension MiniMaxFiles {
             item.hidden = MiniMaxRecord.excluded(archived: row["archived"], visibility: row["visibility"],
                 parent: row["parent_session_id"], kinds: [row["session_kind"], row["session_type"],
                 row["purpose_kind"], row["origin"], row["sessionOrigin"]])
+            // Unfamiliar visibility values suppress this row, but they cannot
+            // revoke another source's independently verified observation.
+            item.withdrawn = ["1","true"].contains(row["archived"]?.lowercased() ?? "") ||
+                ["hidden","private","internal","deleted","archived"].contains(row["visibility"]?.lowercased() ?? "") ||
+                row["parent_session_id"]?.isEmpty == false
             records[id] = item // Keep tombstones so a journal cannot resurrect a hidden session.
             if item.hidden { continue }
             item.history = row["history_relative_dir"]
@@ -91,38 +75,8 @@ extension MiniMaxFiles {
     }
 }
 
-// The Unix VFS shares its SHM mapping by inode. If a writer in this process
-// already opened it, readonly_shm alone still allows SQLite to move a read mark.
-// Restrict this connection's xShmMap result, leaving all native locks intact.
-private final class MiniMaxReadOnlyMapping {
-    private let methods: UnsafeMutablePointer<sqlite3_io_methods>
-
-    init?(_ db: OpaquePointer) {
-        var file: UnsafeMutablePointer<sqlite3_file>?
-        guard sqlite3_file_control(db, "main", SQLITE_FCNTL_FILE_POINTER, &file) == SQLITE_OK,
-              let file, let original = file.pointee.pMethods, original.pointee.iVersion == 3,
-              original.pointee.xShmMap != nil else { return nil }
-        // The C callback cannot capture context. Keep the original immediately
-        // after our private table, both alive until sqlite3_close returns.
-        methods = .allocate(capacity: 2)
-        methods.initialize(repeating: original.pointee, count: 2)
-        methods.pointee.xShmMap = { file, page, size, _, output in
-            guard let map = file?.pointee.pMethods?[1].xShmMap else { return SQLITE_IOERR }
-            let result = map(file, page, size, 0, output)
-            return result == SQLITE_OK ? SQLITE_READONLY : result
-        }
-        file.pointee.pMethods = UnsafePointer(methods)
-    }
-
-    deinit {
-        methods.deinitialize(count: 2)
-        methods.deallocate()
-    }
-}
-
 private final class MiniMaxCatalog {
     private let db: OpaquePointer
-    private var schema = [String: Set<String>]()
 
     init(_ db: OpaquePointer) { self.db = db }
 
@@ -151,10 +105,7 @@ private final class MiniMaxCatalog {
     }
 
     private func columns(_ table: String) -> Set<String> {
-        if let known = schema[table] { return known }
-        let fields = Set((query("PRAGMA table_info(\(table))") ?? []).compactMap { $0["name"] })
-        schema[table] = fields
-        return fields
+        SQLitePolicy.columns(db, table)
     }
 
     // The default workspace and automatically indexed directories have IDs
@@ -179,14 +130,14 @@ private final class MiniMaxCatalog {
 
     func sessions() -> [Fields]? {
         let fields = columns("local_runtime_sessions")
-        guard fields.isSuperset(of: ["session_id", "status"]),
+        guard fields.contains("session_id"),
               !fields.isDisjoint(with: ["updated_at_ms","created_at_ms"]) else { return nil }
         let keys = ["session_id", "updated_at_ms", "created_at_ms", "title", "status", "archived", "visibility",
                     "parent_session_id", "session_kind", "session_type", "purpose_kind", "project_workspace_dir",
                     "workspace_dir", "project_id", "is_default_workspace", "history_relative_dir", "runtime", "client", "unread", "lastReadAtMs"]
-        var select = keys.filter(fields.contains)
+        var select = keys.filter { fields.contains($0.lowercased()) }.map { "\($0) AS \($0)" }
         if fields.contains("extra_data_json") {
-            for key in ["origin", "sessionOrigin", "client", "unread", "lastReadAtMs"] where !fields.contains(key) {
+            for key in ["origin", "sessionOrigin", "client", "unread", "lastReadAtMs"] where !fields.contains(key.lowercased()) {
                 select.append("CASE WHEN json_valid(extra_data_json) THEN json_extract(extra_data_json,'$.\(key)') END AS \(key)")
             }
         }

@@ -16,10 +16,12 @@ struct HookSessions {
     var title: String?
     var cwd: String?
     var activity: AgentActivity?
-    var pending = Set<String>()
+    var pending = [String: AgentPhase]()
+    var lastApprovalRelease: Date?
     var resolved = Set<String>()
     var retired = [String]()
     var admitted = false
+    var historyPending = false
     var began = false
     var nativeTurn: String?
     var pairedMiniMax = false
@@ -72,6 +74,9 @@ struct HookSessions {
         provider != .codex || !ignoresCodex(event, now: now),
         let content = event.content
       else { continue }
+      // Unscoped events still wake the native reader. They cannot be attached
+      // to whichever turn happens to be current when the event arrives.
+      if provider == .codex && content.turn == nil { continue }
       let id = content.session
       var old = sessions[provider]?[id]
       // MiniMax desktop emits both command hooks and extension events. Bind
@@ -132,19 +137,24 @@ struct HookSessions {
       if let phase = content.phase, !current.phase.isTerminal {
         if phase.isWaiting {
           guard !current.resolved.contains(request), current.pending.count < 64 else { continue }
-          current.pending.insert(request)
+          current.pending[request] = phase
         } else if phase.isTerminal {
           current.pending.removeAll()
         } else if !content.starts && event.source != "agy" {
-          current.pending.remove(request)
+          let matched = current.pending.removeValue(forKey: request)
+          if matched == .approval || event.event == "PermissionResult" || event.event == "PermissionDenied" {
+            current.lastApprovalRelease = event.at
+          }
           if !request.isEmpty && current.resolved.count < 64 { current.resolved.insert(request) }
         }
-        if current.pending.isEmpty || phase.isWaiting { current.phase = phase }
+        if current.pending.isEmpty { current.phase = phase }
+        else { current.phase = current.pending.values.contains(.approval) ? .approval : .question }
       }
       current.activity = content.activity
       current.updated = event.at
+      current.historyPending = provider == .codex && history != nil
       sessions[provider, default: [:]][id] = current
-      if let history {
+      if let history, provider != .codex {
         if let initial = old?.token, old?.turn == nil, current.turn != nil, !newStart {
           history.discard(provider, id, turn: initial)
         }
@@ -163,7 +173,7 @@ struct HookSessions {
 
   mutating func project(
     _ input: [AgentSession], provider: AgentProvider, now: Date,
-    reliable: Bool, excluded: Set<String> = []
+    reliable: Bool, excluded: Set<String> = [], hidden: Set<String> = []
   ) -> [AgentSession] {
     guard let group = sessions[provider], !group.isEmpty else { return input }
     var output = input
@@ -174,7 +184,7 @@ struct HookSessions {
       let row = i.map { input[$0] }
       let age = now.timeIntervalSince(record.updated)
       // Respect removals after a confirmed join, not a damaged store.
-      if excluded.contains(id.lowercased()) || age > 86400
+      if hidden.contains(id) || excluded.contains(id.lowercased()) || age > 86400
         || (row == nil && reliable && record.admitted && age > 5)
       {
         history?.remove(provider, id)
@@ -182,6 +192,12 @@ struct HookSessions {
         continue
       }
       let exact = record.turn != nil && record.turn == row?.turnID
+      // A Codex hook may be from an unlisted ephemeral thread. Keep it
+      // pending for index lag but publish nothing without an admitted turn.
+      if provider == .codex && !exact {
+        if age > 120 { sessions[provider]?.removeValue(forKey:id) }
+        continue
+      }
       let named = record.source == "grok-window" || provider == .trae || record.turn == nil
       let matchingPrompt = record.prompt != nil && record.prompt == row?.prompt
       // A cached reply with the same prompt is not evidence of a new
@@ -214,37 +230,53 @@ struct HookSessions {
           if named { sessions[provider]?[id]?.nativeTurn = row.turnID }
         }
       }
+      if record.historyPending, let turn = record.turn {
+        sessions[provider]?[id]?.historyPending = false
+        history?.update(provider,id,turn:turn,prompt:record.prompt,answer:record.reply,time:record.updated)
+      }
       let joined = same ? row : nil
       var phase = record.phase.verifiedWait(since: record.updated, now: now)
       if phase == .running && age >= 900 { phase = .unknown }
-      // A pending, structured native question must remain answerable.
-      // A continuation/newer completion can supersede a tentative Stop.
+      // A fresh, same-turn native wait can refine a generic Stop. A scan
+      // predating the corresponding release must not reinstate the old wait.
+      var evidence = joined
       if let native = joined {
-        if native.asyncQuestion != nil && !phase.isTerminal
-          || native.phase.isWaiting && phase == .running
-          || native.phase.isTerminal && !phase.isTerminal && native.updated >= record.start
-          || native.phase.isActive && phase.isTerminal
-            && native.updated > record.updated.addingTimeInterval(2)
-          || (phase == .completed && native.updated > record.updated &&
-              (native.phase.isWaiting || native.phase == .failed))
-          || phase == .unknown
+        let waitAt = native.waitingSince ?? native.updated
+        let released: Bool
+        if let key = native.waitingRequest {
+          released = record.resolved.contains(key)
+        } else {
+          released = native.phase == .approval && (record.lastApprovalRelease.map { waitAt <= $0 } ?? false)
+        }
+        let freshWait = native.phase.isWaiting && !released
+        if (freshWait && (phase == .running || (phase == .completed && waitAt > record.updated)))
+          || (native.phase.isTerminal && !phase.isTerminal && native.updated >= record.updated)
+          || (phase == .completed && native.phase == .failed && native.updated > record.updated)
+          || (phase == .completed && native.phase == .running
+              && native.updated > record.updated.addingTimeInterval(2))
+          || (phase == .unknown && !released)
         {
           phase = native.phase
+        }
+        if native.phase.isWaiting && (released || native.phase != phase) {
+          // A wait label carries the request, not assistant text. A late
+          // file must not display it as a reply after the release Hook.
+          evidence = nil
         }
       }
       let client = record.client ?? row?.client ?? (provider == .zcode ? .cli : .desktop)
       // Kimi Code edits state.json on rename without sending a new hook.
       let nativeTitle = provider == .kimi ? CardContent.name(joined?.title) : nil
       let title = nativeTitle ?? record.title ?? row?.title ?? CardContent.name(record.prompt) ?? provider.rawValue
-      let body = record.reply ?? joined?.message ?? ""
+      let body = record.reply ?? evidence?.message ?? ""
       // A Stop can be delivered a fraction of a second before the next
       // transcript scan. Keep the existing progress display for one poll.
       if phase == .completed && body.isEmpty && joined?.phase == .running && age < 1.2 {
         phase = .running
       }
-      var read = joined?.read ?? .unknown
+      var read = evidence?.read ?? .unknown
       if provider == .antigravity && record.phase == .completed && phase == .completed,
-         let viewed = joined?.nativeViewedAt {
+         let viewed = evidence?.nativeViewedAt {
         // Step times often point to *start* of generation. An earlier view
         // cannot acknowledge an answer that had not yet been published.
         read = viewed >= record.updated ? .read : .unread
@@ -254,18 +286,19 @@ struct HookSessions {
         cwd: record.cwd ?? row?.cwd ?? "", turnID: record.turn ?? record.token,
         phase: phase, message: body, read: read,
         started: record.began ? record.start : joined?.started ?? record.start,
-        updated: max(record.updated, joined?.updated ?? .distantPast),
+        updated: max(record.updated, evidence?.updated ?? .distantPast),
         targetURL: row?.targetURL
           ?? (provider == .workbuddy ? WorkBuddyAdapter.link(id)?.absoluteString : nil),
         prompt: record.prompt ?? joined?.prompt, activity: record.activity,
-        progress: joined?.progress,
-        asyncQuestion: phase == .question ? joined?.asyncQuestion : nil,
-        waitingSince: phase.isWaiting ? joined?.waitingSince ?? record.updated : nil,
+        progress: evidence?.progress,
+        asyncQuestion: phase == .question ? evidence?.asyncQuestion : nil,
+        waitingSince: phase.isWaiting ? evidence?.waitingSince ?? record.updated : nil,
         nativeProjectID: row?.nativeProjectID,
-        messageID: body == joined?.message ? joined?.messageID : nil)
+        messageID: body == evidence?.message ? evidence?.messageID : nil)
+      item.observedHookTurn = record.began && record.phase == phase
       item.historyTurnID = joined?.historyTurnID ?? joined?.turnID
       item.registeredProject = row?.registeredProject
-      if phase == .running && body == joined?.message { item.replyStream = joined?.replyStream }
+      if phase == .running && body == evidence?.message { item.replyStream = evidence?.replyStream }
       if let i { output[i] = item } else { output.append(item) }
     }
     return output
@@ -282,6 +315,7 @@ struct OfficialSessions {
   private var cliIndex = [AgentProvider: [String: ACPIndex.Entry]]()
 
   mutating func updateIndex(_ provider: AgentProvider, _ index: [String: ACPIndex.Entry]) {
+    guard provider != .codex else { return }
     cliIndex[provider] = index.isEmpty ? nil : index
   }
 
@@ -302,16 +336,20 @@ struct OfficialSessions {
     var statuses = [ProviderSnapshotStatus]()
     for status in base.statuses {
       let provider = status.provider
-      var items = groups[provider] ?? []
+      // Only fresh rows can enrich a Hook. A failed reader has no evidence
+      // of either a state change or a removal. ACP is independent of it.
+      var items = status.failed ? [] : (groups[provider] ?? [])
       if let index = cliIndex[provider] {
         ACPIndex.include(index, provider: provider, rows: &items, now: now)
       }
+      let hidden: Set<String> = status.failed ? [] : status.confirmedHiddenIDs
+      if !hidden.isEmpty { items.removeAll { hidden.contains($0.id) } }
       items = hookState.project(items, provider: provider, now: now)
       let sampled = immediate == nil && (base.sampled?.contains(provider) ?? true)
       items = primary.project(
         items, provider: provider, now: now,
-        reliable: sampled && status.issue == nil && SQLitePolicy.allowed,
-        excluded: provider == .codex ? excluded : [])
+        reliable: sampled && status.issue == nil,
+        excluded: provider == .codex ? excluded : [], hidden: hidden)
       let cli = items.filter { $0.client == .cli }.count
       let live = primary.hasRows(provider) || cliIndex[provider]?.isEmpty == false
       let issue: SourceIssue? = status.failed && live && !items.isEmpty ? .partial : status.issue
@@ -321,11 +359,7 @@ struct OfficialSessions {
           cliCount: cli, issue: issue))
       result += items
     }
-    result.sort {
-      if $0.updated != $1.updated { return $0.updated > $1.updated }
-      if $0.provider != $1.provider { return $0.provider.rawValue < $1.provider.rawValue }
-      return $0.id < $1.id
-    }
+    result.sort(by: AgentSession.recentFirst)
     return MultiAgentSnapshot(
       sessions: result, statuses: statuses, sampled: immediate ?? base.sampled)
   }

@@ -114,8 +114,13 @@ struct AgentSession: Equatable {
     let turnID: String?
     let asyncQuestion: AsyncQuestion?
     var waitingSince: Date?
+    // In-memory only. A release for one interaction cannot settle a sibling.
+    var waitingRequest: String?
     var phase: AgentPhase
     var suppressArrival = false
+    // Both the beginning and the displayed state were observed via Hook.
+    // A failed poll is not an interruption of that independent event stream.
+    var observedHookTurn = false
     // Public assistant output or explicit request/outcome. Empty before the first reply.
     let message: String
     // Optional identity of the public text item, distinct from its enclosing turn.
@@ -164,14 +169,20 @@ struct AgentSession: Equatable {
 protocol AgentAdapter {
     var provider: AgentProvider { get }
     var snapshotIssue: SourceIssue? { get }
+    var confirmedHiddenIDs: Set<String> { get }
     func snapshot() throws -> [AgentSession]
     func open(_ detail: LiveDetail, completion: @escaping (Bool) -> Void)
+    func openVerified(_ detail: LiveDetail, completion: @escaping (JumpIssue?) -> Void)
 }
 
 extension AgentAdapter {
     var snapshotIssue: SourceIssue? { nil }
+    var confirmedHiddenIDs: Set<String> { [] }
     func open(_ detail: LiveDetail, completion: @escaping (Bool) -> Void) {
         completion(false)
+    }
+    func openVerified(_ detail: LiveDetail, completion: @escaping (JumpIssue?) -> Void) {
+        open(detail) { completion($0 ? nil : .unavailable) }
     }
 }
 
@@ -181,6 +192,9 @@ struct ProviderSnapshotStatus: Equatable {
     let desktopCount: Int
     let cliCount: Int
     let issue: SourceIssue?
+    // Explicit native removals are still meaningful when a different
+    // record or optional query in the same source was unreadable.
+    var confirmedHiddenIDs = Set<String>()
     var failed: Bool { issue == .incompatible || issue == .unavailable }
 }
 
@@ -193,12 +207,65 @@ struct MultiAgentSnapshot: Equatable {
     var anySucceeded: Bool { statuses.contains { !$0.failed } }
 }
 
+// The only fallback on an unsuccessful read is an independent source. Reusing a
+// previous poll would turn an old approval or read flag into current evidence.
+struct ProviderSample {
+    let sessions: [AgentSession]
+    let status: ProviderSnapshotStatus
+
+    init(_ adapter: AgentAdapter, now: Date) {
+        let provider = adapter.provider
+        let issue: SourceIssue?
+        var items: [AgentSession]
+        do {
+            items = try adapter.liveSnapshot()
+            issue = adapter.snapshotIssue
+            if issue == .unavailable || issue == .incompatible { items = [] }
+        } catch {
+            issue = error as? SourceIssue ?? .unavailable
+            items = []
+        }
+        let hidden = issue == .unavailable || issue == .incompatible ? [] : adapter.confirmedHiddenIDs
+        var seen = Set<String>()
+        items.removeAll { $0.provider != provider || hidden.contains($0.id) || !seen.insert($0.id).inserted }
+        for i in items.indices where items[i].phase.isWaiting {
+            let since = items[i].waitingSince ?? items[i].updated
+            items[i].phase = items[i].phase.verifiedWait(since: since, now: now)
+        }
+        let cli = items.filter { $0.client == .cli }.count
+        status = ProviderSnapshotStatus(provider: provider, count: items.count,
+            desktopCount: items.count - cli, cliCount: cli, issue: issue, confirmedHiddenIDs: hidden)
+        sessions = items
+    }
+}
+
+// Only the providers that actually returned have a new observation time.
+// Unrequested providers keep their latest sample until their own read finishes.
+struct SessionSamples {
+    let providers: [AgentProvider]
+    var latest = [AgentProvider: ProviderSample]()
+
+    func snapshot(sampled: Set<AgentProvider>?) -> MultiAgentSnapshot {
+        let statuses = providers.map { provider in
+            latest[provider]?.status ?? ProviderSnapshotStatus(provider: provider, count: 0,
+                desktopCount: 0, cliCount: 0, issue: nil)
+        }
+        let sessions = providers.flatMap { latest[$0]?.sessions ?? [] }.sorted(by: AgentSession.recentFirst)
+        return MultiAgentSnapshot(sessions: sessions, statuses: statuses, sampled: sampled)
+    }
+}
+
+extension AgentSession {
+    static func recentFirst(_ a: Self, _ b: Self) -> Bool {
+        if a.updated != b.updated { return a.updated > b.updated }
+        if a.provider != b.provider { return a.provider.rawValue < b.provider.rawValue }
+        return a.id < b.id
+    }
+}
+
 final class MultiAgentAdapter {
-    private let adapters: [AgentAdapter]
-    private var lastGood = [AgentProvider: [AgentSession]]()
-    private var failures = [AgentProvider: Int]()
-    private let maxStalePolls: Int
-    private var lastSnapshot: MultiAgentSnapshot?
+    let adapters: [AgentAdapter]
+    private var samples: SessionSamples
     private var official = OfficialSessions()
 
     func updateIndex(_ provider: AgentProvider, _ index: [String:ACPIndex.Entry]) {
@@ -210,66 +277,20 @@ final class MultiAgentAdapter {
         (adapter(for: .grok) as? GrokAdapter)?.receive(events, now: now)
     }
 
-    init(adapters: [AgentAdapter], maxStalePolls: Int = 3) {
+    init(adapters: [AgentAdapter]) {
         self.adapters = adapters
-        self.maxStalePolls = maxStalePolls
+        samples = SessionSamples(providers: adapters.map(\.provider))
     }
 
-    func snapshotDetailed(now: Date = Date(), only requested:Set<AgentProvider>? = nil) -> MultiAgentSnapshot {
-        let only=lastSnapshot == nil ? nil:requested
-        var all = [AgentSession]()
-        var statuses = [ProviderSnapshotStatus]()
-        var seen = Set<String>()
-        for adapter in adapters {
-            let provider = adapter.provider
-            if let only,!only.contains(provider),let previous=lastSnapshot,
-               let cached=previous.statuses.first(where:{$0.provider==provider}) {
-                all.append(contentsOf:previous.sessions.filter{$0.provider==provider})
-                statuses.append(cached)
-                continue
-            }
-            let issue: SourceIssue?
-            var items: [AgentSession]
-            do {
-                let fresh = try adapter.liveSnapshot()
-                if let problem = adapter.snapshotIssue, problem != .partial { throw problem }
-                issue = adapter.snapshotIssue
-                failures[provider] = 0
-                items = fresh
-                lastGood[provider] = fresh
-            } catch {
-                issue = error as? SourceIssue ?? .unavailable
-                failures[provider, default: 0] += 1
-                if issue == .unavailable && failures[provider, default: 0] < maxStalePolls {
-                    items = lastGood[provider] ?? []
-                    // The catalog can already have switched accounts when
-                    // the independent history store temporarily fails.
-                    if let codex = adapter as? CodexAdapter {
-                        items.removeAll { !codex.visibleIDs.contains($0.id) }
-                    }
-                } else {
-                    lastGood.removeValue(forKey: provider)
-                    items = []
-                }
-            }
-            items = items.filter { seen.insert("\($0.provider.rawValue)/\($0.id)").inserted }
-            for index in items.indices where items[index].phase.isWaiting {
-                let since = items[index].waitingSince ?? items[index].updated
-                items[index].phase = items[index].phase.verifiedWait(since: since, now: now)
-            }
-            let cli = items.filter { $0.client == .cli }.count
-            statuses.append(ProviderSnapshotStatus(provider: provider, count: items.count,
-                desktopCount: items.count - cli, cliCount: cli, issue: issue))
-            all.append(contentsOf: items)
+    // Synchronous snapshots for diagnostics and fixtures only. LiveMonitor
+    // publishes each provider separately through LivePolling.
+    func snapshotDetailed(now: Date = Date(), only requested: Set<AgentProvider>? = nil) -> MultiAgentSnapshot {
+        let only = samples.latest.isEmpty ? nil : requested
+        for adapter in adapters where only?.contains(adapter.provider) ?? true {
+            samples.latest[adapter.provider] = ProviderSample(adapter, now: now)
         }
-        all.sort {
-            if $0.updated != $1.updated { return $0.updated > $1.updated }
-            if $0.provider.rawValue != $1.provider.rawValue { return $0.provider.rawValue < $1.provider.rawValue }
-            return $0.id < $1.id
-        }
-        let result=MultiAgentSnapshot(sessions: all, statuses: statuses, sampled:only)
-        lastSnapshot=result
-        return official.merge(result, now:now, excluded:(adapter(for:.codex) as? CodexAdapter)?.excludedIDs ?? [])
+        return official.merge(samples.snapshot(sampled: only), now: now,
+            excluded: (adapter(for: .codex) as? CodexAdapter)?.excludedIDs ?? [])
     }
 
     func adapter(for provider: AgentProvider) -> AgentAdapter? {

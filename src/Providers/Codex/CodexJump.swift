@@ -12,8 +12,10 @@ extension MultiAgentAdapter {
     func open(_ detail: LiveDetail, via destination: JumpDestination, completion: @escaping (JumpIssue?) -> Void) {
         if detail.provider == .codex, let codexJump {
             codexJump.open(detail, via: destination, completion: completion)
+        } else if let source = adapter(for: detail.provider) {
+            source.openVerified(detail, completion: completion)
         } else {
-            open(detail) { completion($0 ? nil : .unavailable) }
+            completion(.unavailable)
         }
     }
 }

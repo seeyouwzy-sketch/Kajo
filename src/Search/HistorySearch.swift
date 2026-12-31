@@ -197,6 +197,8 @@ final class HistoryWorker {
                     publish(id, events)
                     return
                 }
+                // An explicitly completed empty history is cacheable. A failed
+                // or incomplete read stays eligible for the next search.
                 if !doc.partial, cost + doc.bytes <= budget {
                     cache[id] = Entry(live: live, document: doc)
                     cost += doc.bytes

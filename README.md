@@ -32,6 +32,8 @@
 
 本轮用 Computer Use 操作 Kimi Code 1.9.0。账号套餐限制了线上模型，改用本机隔离的测试模型驱动官方客户端。两条桌面会话共 11 轮，正常结束 9 轮、失败 1 轮、主动中断 1 轮。另测 CLI 2.12.0 一轮。其他客户端沿用 12 月 30 日的日常验收和 31 日的介入复测。
 
+各 Agent 独立刷新。同一字段优先使用官方事件，再由只读接口和本机记录补缺。若同轮新证据确认仍待审批，列表可显示更准确的状态。补充查询失败时，保留已确认的结果和未读，下一次正常再查。
+
 ### 从发出提问到展开回复
 
 | 客户端 | 收到提问 | 运行变绿 | 完成变蓝 | 蓝卡正文 | 悬停读到末尾 |
@@ -171,5 +173,7 @@ Kimi Code 的完成卡保留末尾 4,000 字，展开时按同一轮次从历史
 ```zsh
 xcrun swiftc -swift-version 5 -target arm64-apple-macosx14.0 -whole-module-optimization src/**/*.swift -o KajoCore
 ```
+
+运行 [`./scripts/check-priority.sh`](scripts/check-priority.sh) 可复测查询隔离、自动重试、同轮增强和并行刷新。脚本使用合成数据和临时 SQLite，不读取真实会话。
 
 [MIT + NO CLAUDE 1.0](LICENSE) · [Agent Visor](Agent-Visor-LICENSE.txt)

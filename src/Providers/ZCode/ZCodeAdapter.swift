@@ -4,9 +4,16 @@ import SQLite3
 
 final class ZCodeAdapter: AgentAdapter {
     private(set) var snapshotIssue: SourceIssue?
+    private(set) var confirmedHiddenIDs = Set<String>()
     let provider: AgentProvider = .zcode
     private let home: URL
+    private let temporaryDirectory: URL
     private let clock: () -> Date
+    private var sawPrimary = false
+    // Only IDs cross reads. A rotating task index must not turn previously
+    // managed (including archived) desktop tasks into standalone CLI rows.
+    private let ownership = NSLock()
+    private var indexedIDs: Set<String>?
 
     convenience init() {
         let path = ProcessInfo.processInfo.environment["ZCODE_HOME"] ?? ""
@@ -15,63 +22,48 @@ final class ZCodeAdapter: AgentAdapter {
     }
 
     // home is the ZCode data directory, not the user's home.
-    init(home: URL, clock: @escaping () -> Date = Date.init) {
+    init(home: URL, temporaryDirectory: URL = FileManager.default.temporaryDirectory,
+         clock: @escaping () -> Date = Date.init) {
         self.home = home
+        self.temporaryDirectory = temporaryDirectory
         self.clock = clock
     }
 
-    // The monitor polls on a background queue; opening a row can race a poll.
-    private let lock = NSLock()
-    private var previous: (sessions: [AgentSession], indexed: Bool)?
-
     func snapshot() throws -> [AgentSession] {
-        try read(allowPrevious: true)
+        snapshotIssue = nil
+        confirmedHiddenIDs.removeAll()
+        do { return try read(polling: true) }
+        catch ZCodeStore.Failure.absent { if sawPrimary { snapshotIssue = .unavailable } }
+        catch ZCodeStore.Failure.query { snapshotIssue = .incompatible }
+        catch { snapshotIssue = .unavailable }
+        return []
     }
 
-    private func read(allowPrevious: Bool) throws -> [AgentSession] {
-        lock.lock()
-        defer { lock.unlock() }
-        if allowPrevious { snapshotIssue = nil }
-        func mark(_ error: Error) {
-            guard allowPrevious, let failure = error as? ZCodeStore.Failure else { return }
-            switch failure {
-            case .query: snapshotIssue = .incompatible
-            case .busy, .unsafe: snapshotIssue = .unavailable
-            case .absent: break
+    // Each operation checks a fresh snapshot. A failed query must not republish
+    // old approvals, receipts or jump destinations.
+    private func read(history: HistoryBatch? = nil, polling: Bool = false) throws -> [AgentSession] {
+        let db = try ZCodeStore(home, "cli/db/db.sqlite", temporaryDirectory: temporaryDirectory)
+        if polling { sawPrimary = true }
+        var tasks = [String: ZCodeTask]()
+        var blocked = Set<String>()
+        var partial = false
+        do {
+            tasks = try ZCodeStore(home, "v2/tasks-index.sqlite", temporaryDirectory: temporaryDirectory).tasks()
+            if polling { ownership.withLock { indexedIDs = Set(tasks.keys) } }
+        } catch ZCodeStore.Failure.absent {
+            if let previous = ownership.withLock({ indexedIDs }) {
+                blocked = previous
+                partial = true
             }
         }
-        let cached = allowPrevious ? previous?.sessions ?? [] : []
-        if !SQLitePolicy.allowed { mark(ZCodeStore.Failure.query); return cached }
-        let db: ZCodeStore
-        do {
-            db = try ZCodeStore(home, "cli/db/db.sqlite")
-        } catch {
-            mark(error)
-            if case ZCodeStore.Failure.busy = error { return cached }
-            previous = nil
-            return []
+        var hidden = Set(tasks.compactMap { $0.value.hidden ? $0.key : nil })
+        let rows = try db.sessions(tasks, now: clock(), history: history, blocked: blocked,
+                                   onPartial: { partial = true }, onHidden: { hidden.insert($0) })
+        if polling {
+            if partial { snapshotIssue = .partial }
+            confirmedHiddenIDs = hidden.subtracting(rows.map(\.id))
         }
-        let tasks: [String: ZCodeTask]?
-        do {
-            tasks = try ZCodeStore(home, "v2/tasks-index.sqlite").tasks()
-        } catch ZCodeStore.Failure.absent {
-            tasks = nil
-        } catch {
-            mark(error)
-            // Only an absent index means CLI-only. An unreadable index cannot
-            // revoke a desktop archive, nor may a jump use a cached target.
-            return previous?.indexed == true ? cached : []
-        }
-        do {
-            let sessions = try db.sessions(tasks ?? [:], now: clock())
-            previous = (sessions, tasks != nil)
-            return sessions
-        } catch {
-            mark(error)
-            if case ZCodeStore.Failure.busy = error { return cached }
-            previous = nil
-            return []
-        }
+        return rows
     }
 
     // ZCode 3.6.5 handles workspace/open, with no session selector.
@@ -97,21 +89,26 @@ final class ZCodeAdapter: AgentAdapter {
     }
 
     func open(_ detail: LiveDetail, completion: @escaping (Bool) -> Void) {
+        openVerified(detail) { completion($0 == nil) }
+    }
+
+    func openVerified(_ detail: LiveDetail, completion: @escaping (JumpIssue?) -> Void) {
         let app = URL(fileURLWithPath: "/Applications/ZCode.app")
-        guard let target = Self.target(detail, bundleID: Bundle(url: app)?.bundleIdentifier),
-              app.resolvingSymlinksInPath().path == app.path, let cwd = detail.cwd else {
-            completion(false)
+        guard let target = Self.target(detail, bundleID: "dev.zcode.app"), let cwd = detail.cwd else {
+            completion(.sourceUnavailable)
             return
         }
         DispatchQueue.global(qos: .userInitiated).async {
             var directory: ObjCBool = false
-            let valid = (try? self.read(allowPrevious: false).contains {
+            let valid = (try? self.read().contains {
                 $0.id == detail.nativeID && $0.cwd == cwd && $0.client == detail.client
             }) == true && FileManager.default.fileExists(atPath: cwd, isDirectory: &directory) && directory.boolValue
             DispatchQueue.main.async {
-                guard valid else { completion(false); return }
-                NSWorkspace.shared.open([target], withApplicationAt: app, configuration: .init()) { _, error in
-                    DispatchQueue.main.async { completion(error == nil) }
+                guard valid else { completion(.sourceUnavailable); return }
+                guard app.resolvingSymlinksInPath().path == app.path,
+                      Bundle(url: app)?.bundleIdentifier == "dev.zcode.app" else { completion(.unavailable); return }
+                NSWorkspace.shared.open([target], withApplicationAt: app, configuration: .init()) { running, error in
+                    DispatchQueue.main.async { completion(error == nil && running?.bundleIdentifier == "dev.zcode.app" ? nil : .unavailable) }
                 }
             }
         }
@@ -207,7 +204,17 @@ private final class ZCodeStore {
 
     private static func validateWAL(_ fd: Int32, size: off_t, main: Int32, shm: Int32) throws {
         let committed = try committedFrames(shm)
-        if size == 0 && committed == 0 { return }
+        if size == 0 {
+            // macOS can retain both sidecars after a clean close. A nonzero
+            // mxFrame is safe only when the completed checkpoint copied every
+            // frame to main. Read nBackfill at byte 96, never nBackfillAttempted.
+            // https://www.sqlite.org/walformat.html#the_mxframe_field
+            if committed == 0 { return }
+            var backfilled: UInt32 = 0
+            guard pread(shm, &backfilled, 4, 96) == 4,
+                  off_t(backfilled.littleEndian) == committed else { throw Failure.busy }
+            return
+        }
         var words = [UInt32](repeating: 0, count: 8)
         var encodedSize: UInt16 = 0
         guard size >= 32, pread(fd, &words, 32, 0) == 32,
@@ -318,10 +325,9 @@ private final class ZCodeStore {
         return hasWAL
     }
 
-    init(_ home: URL, _ relative: String) throws {
-        guard SQLitePolicy.allowed else { throw Failure.query }
-        guard home.isFileURL else { throw Failure.unsafe }
-        let temp = Self.localPath(FileManager.default.temporaryDirectory)
+    init(_ home: URL, _ relative: String, temporaryDirectory: URL) throws {
+        guard home.isFileURL, temporaryDirectory.isFileURL else { throw Failure.unsafe }
+        let temp = Self.localPath(temporaryDirectory)
         let folder = URL(fileURLWithPath: temp).appendingPathComponent("kajo-zcode-" + UUID().uuidString)
         guard mkdir(folder.path, 0o700) == 0 else { throw Failure.unsafe }
         var handle: OpaquePointer?
@@ -379,8 +385,8 @@ private final class ZCodeStore {
         }
     }
 
-    func columns(_ table: String) throws -> Set<String> {
-        Set(try rows("PRAGMA table_info(\(table))").compactMap { $0["name"] })
+    func columns(_ table: String) -> Set<String> {
+        SQLitePolicy.columns(db, table)
     }
 
     // Only the desktop task index describes named projects. CLI project IDs
@@ -408,7 +414,7 @@ private final class ZCodeStore {
 
     func tasks() throws -> [String: ZCodeTask] {
         var result = [String: ZCodeTask]()
-        let fields = try columns("tasks")
+        let fields = columns("tasks")
         guard fields.contains("task_id") else { throw Failure.query }
         let names = ["task_id","title","title_overridden","archived","deleted","cli_deleted","unread_at","task_status","updated_at"]
         let local = fields.contains("host_id") ? " WHERE host_id IS NULL OR host_id='local'" : ""
@@ -438,8 +444,8 @@ private final class ZCodeStore {
         }
         // Missing optional tables or columns disable membership only.
         if fields.isSuperset(of: ["project_id","host_id","archived","deleted","cli_deleted"]),
-           try !columns("projects").isEmpty, try !columns("project_roots").isEmpty {
-            let projects = try namedProjects()
+           SQLitePolicy.hasTable(db, "projects"), SQLitePolicy.hasTable(db, "project_roots"),
+           let projects = try? namedProjects() {
             for row in projects {
                 guard let id = row["task_id"] else { continue }
                 result[id]?.project = ProjectRoot(row["root_path"], name: row["name"])
@@ -448,41 +454,50 @@ private final class ZCodeStore {
         return result
     }
 
-    func sessions(_ tasks: [String: ZCodeTask], now: Date, history: HistoryBatch? = nil) throws -> [AgentSession] {
-        let fields = try columns("session")
+    func sessions(_ tasks: [String: ZCodeTask], now: Date, history: HistoryBatch?, blocked: Set<String>,
+                  onPartial: () -> Void, onHidden: (String) -> Void) throws -> [AgentSession] {
+        let fields = columns("session")
         guard fields.contains("id"), !fields.isDisjoint(with: ["time_created","time_updated"]) else { throw Failure.query }
-        let links = try columns("session_task_link")
+        let links = columns("session_task_link")
+        let unverifiedLinks = SQLitePolicy.invalidTable(db, "session_task_link")
+        if unverifiedLinks { onPartial() }
         let linked = links.isSuperset(of: ["child_session_id","parent_session_id"])
             ? "(SELECT parent_session_id FROM session_task_link WHERE child_session_id=s.id LIMIT 1)" : "NULL"
-        let messages = try columns("message")
-        let said = messages.contains("session_id") ? " WHERE EXISTS (SELECT 1 FROM message WHERE session_id=s.id)" : ""
+        let messages = columns("message")
+        guard messages.contains("session_id") else { throw Failure.query }
+        let said = " WHERE EXISTS (SELECT 1 FROM message WHERE session_id=s.id)"
         let names = ["id","title","title_source","directory","path","parent_id","task_type","time_created","time_updated","time_archived","time_deleted"]
         let selection = names.filter(fields.contains).joined(separator: ",")
-        let transcript = try ZCodeTranscript(self, messages: messages, full: history != nil)
+        let transcript = ZCodeTranscript(self, messages: messages, full: history != nil)
         var result = [AgentSession]()
         var seen = Set<String>()
         for row in try rows("SELECT \(selection), \(linked) AS linked FROM session s" + said) {
-            guard let id = row["id"], seen.insert(id).inserted,
-                  row.date("time_archived") == nil, row.date("time_deleted") == nil,
-                  tasks[id]?.hidden != true,
-                  let at = [row.date("time_created"),row.date("time_updated")].compactMap({ $0 }).max(),
+            guard let id = row["id"], seen.insert(id).inserted, tasks[id]?.hidden != true else { continue }
+            if row.date("time_archived") != nil || row.date("time_deleted") != nil {
+                onHidden(id)
+                continue
+            }
+            guard !blocked.contains(id) else { continue }
+            guard let at = [row.date("time_created"),row.date("time_updated")].compactMap({ $0 }).max(),
                   now.timeIntervalSince(at) <= 30 * 86400 else { continue }
             let kind = row["task_type"] ?? ""
-            if let parent = row["parent_id"] ?? row["linked"], parent != id,
-               !["interactive","fork","workflow_parent"].contains(kind) { continue }
+            if !["interactive","fork","workflow_parent"].contains(kind) {
+                if unverifiedLinks { continue }
+                if let parent = row["parent_id"] ?? row["linked"], parent != id { continue }
+            }
             let task = tasks[id]
             if let history {
                 if history.wants(id, client: task == nil ? .cli : .desktop) {
-                    try transcript.readHistory(id, batch: history)
+                    try? transcript.readHistory(id, batch: history)
                 }
                 continue
             }
             let own = row["title"]?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             let useTask = task?.renamed == true || row["title_source"] == "default" || ["","Untitled session","New session"].contains(own)
             let preferred = useTask ? task?.title : own
-            let title = try CardContent.name(preferred) ?? transcript.firstRequest(id) ?? ""
+            let title = CardContent.name(preferred) ?? (try? transcript.firstRequest(id)) ?? ""
             let cwd = row["directory"] ?? row["path"] ?? ""
-            let turn = try transcript.latest(id, task: task, now: now)
+            let turn = transcript.latest(id, task: task, now: now)
             let updated = turn.updated ?? at
             let stale = turn.phase == .running && now.timeIntervalSince(updated) > 900
             result.append(AgentSession(provider: .zcode, id: id, client: task == nil ? .cli : .desktop,
@@ -525,15 +540,10 @@ private struct ZCodeTranscript {
     let usageSQL: String?
     let scopeParts: Bool
 
-    init(_ db: ZCodeStore, messages: Set<String>, full: Bool = false) throws {
+    init(_ db: ZCodeStore, messages: Set<String>, full: Bool = false) {
         store = db
-        let parts = try db.columns("part")
-        let usage = try db.columns("turn_usage")
-        guard messages.isSuperset(of: ["id","session_id","data"]),
-              parts.isEmpty || parts.isSuperset(of: ["id","message_id","data"]),
-              usage.isEmpty || usage.isSuperset(of: ["session_id","turn_id","started_at","status"]) else {
-            throw ZCodeStore.Failure.query
-        }
+        let parts = db.columns("part")
+        let usage = db.columns("turn_usage")
         func order(_ columns: Set<String>, message: Bool) -> String {
             var keys = ["sequence","time_created","id"].filter(columns.contains)
             if message && !columns.contains("sequence") { keys.insert("rowid", at: 0) }
@@ -643,12 +653,12 @@ private struct ZCodeTranscript {
         return nil
     }
 
-    func latest(_ session: String, task: ZCodeTask?, now: Date) throws -> ZCodeTurn {
+    func latest(_ session: String, task: ZCodeTask?, now: Date) -> ZCodeTurn {
         // Sequence orders events, not turns. Stop the SQLite cursor at the
         // newest human prompt, regardless of how many late events precede it.
-        let lines = try messagesSQL.map { try store.rows($0, [session], through: isPrompt) } ?? []
+        let lines = messagesSQL.flatMap { try? store.rows($0, [session], through: isPrompt) } ?? []
         let prompt = lines.last.flatMap { isPrompt($0) ? $0 : nil }
-        let usage = try usageSQL.flatMap { try store.rows($0, [session]).first }
+        let usage = usageSQL.flatMap { try? store.rows($0, [session]).first }
         let promptStart = prompt?.date("created") ?? prompt?.date("time_created")
         let usageStart = usage?.date("started_at")
         let newerUsage = usage?["turn_id"] != nil && usage?["turn_id"] != prompt?["turn"] &&
@@ -671,7 +681,7 @@ private struct ZCodeTranscript {
                 if newerUsage && (created ?? .distantPast) < (turn.started ?? .distantPast) { continue }
                 if let parent = line["parent"], let prompt, parent != prompt["id"] { continue }
             }
-            let parts = try partsSQL.map { try store.rows($0, scopeParts ? [id, session] : [id]) } ?? []
+            let parts = partsSQL.flatMap { try? store.rows($0, scopeParts ? [id, session] : [id]) } ?? []
             if isPrompt(line), !newerUsage {
                 turn.prompt = parts.reversed().compactMap { $0["body"] }.joined(separator: " ")
             }
@@ -765,10 +775,6 @@ private struct ZCodeTranscript {
 
 extension ZCodeAdapter: HistoryReading {
     func readHistory(_ batch: HistoryBatch) throws {
-        let db = try ZCodeStore(home, "cli/db/db.sqlite")
-        var tasks = [String: ZCodeTask]()
-        do { tasks = try ZCodeStore(home, "v2/tasks-index.sqlite").tasks() }
-        catch ZCodeStore.Failure.absent { /* CLI-only profile. */ }
-        _ = try db.sessions(tasks, now: clock(), history: batch)
+        _ = try? read(history: batch)
     }
 }

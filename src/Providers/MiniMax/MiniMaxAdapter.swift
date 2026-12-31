@@ -3,6 +3,7 @@ import Security
 
 final class MiniMaxAdapter: AgentAdapter {
     private(set) var snapshotIssue: SourceIssue?
+    private(set) var confirmedHiddenIDs = Set<String>()
     let provider: AgentProvider = .minimax
     private let home: URL
     private let clock: () -> Date
@@ -37,6 +38,7 @@ final class MiniMaxAdapter: AgentAdapter {
         var records = [String: MiniMaxRecord]()
         let now = clock()
         let indexed = files.loadIndex(into: &records, now: now)
+        confirmedHiddenIDs = indexed ? Set(records.values.filter(\.withdrawn).map(\.id)) : []
         // Retain only ownership, never titles or messages, across a catalog outage.
         if indexed { indexedIDs = Set(records.keys) }
         else if !indexedIDs.isEmpty || files.fileStatus(files.indexPath) != .missing {
@@ -129,6 +131,7 @@ final class MiniMaxAdapter: AgentAdapter {
 struct MiniMaxRecord {
     let id: String
     var hidden = false
+    var withdrawn = false
     var title = ""
     var project: ProjectRoot?
     var prompt: String?
@@ -231,10 +234,12 @@ extension MiniMaxAdapter: HistoryReading {
         let files = MiniMaxFiles(home: home)
         var records = [String: MiniMaxRecord]()
         let indexed = files.loadIndex(into: &records, now: clock(), history: batch)
-        guard indexed || files.fileStatus(files.indexPath) == .missing else { return }
         guard batch.sessions.contains(where: { records[$0.key] == nil && $0.value.client == .cli }) else { return }
+        // A renderer outage must not hide an independently admitted CLI log.
+        // Preserve ownership checks for managed IDs without using old content.
+        let managed = indexed ? Set(records.keys) : snapshotLock.withLock { indexedIDs }
         var paths = [String: URL]()
-        files.loadHistories(into: &records, indexed: indexed, managed: Set(records.keys)) { paths[$0] = $1 }
+        files.loadHistories(into: &records, indexed: indexed, managed: managed) { paths[$0] = $1 }
         for (id, path) in paths where batch.wants(id, client: .cli) {
             guard let record = records[id], !record.hidden else { continue }
             let doc = HistoryDocument()

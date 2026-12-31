@@ -159,8 +159,8 @@ struct ProjectLinks: Equatable {
         // cannot generate a notification or fabricate a completion/read receipt.
         for (key, refs) in groups where !conflicts.contains(key) {
             guard let item = refs.max(by: { $0.updated < $1.updated }) else { continue }
-            if item.agent == AgentProvider.codex.rawValue, let id = item.nativeID,
-               let assigned = codex.project(id.lowercased(), native: nil), assigned != item.root { continue }
+            // A manager can enrich a verified Codex row above, never create one.
+            guard item.agent != AgentProvider.codex.rawValue else { continue }
             let age = Int(min(52_596_000, max(0, (now.timeIntervalSince1970 - item.updated) / 60)))
             let icon = Row.agentNames.firstIndex(of: item.agent) ?? -1
             var row = Row(id: key, title: item.title ?? "\(item.agent) 会话", dir: item.worktree ?? item.root.path,

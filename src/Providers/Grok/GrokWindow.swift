@@ -19,6 +19,10 @@ final class GrokWindow {
   private let home: URL
   private var cache = [String: (stamp: GrokFile.Stamp, generation: String, turn: Turn)]()
   private(set) var partial = false
+  private(set) var confirmedHiddenIDs = Set<String>()
+  private var sawRenderer = false
+  private let visibility = NSLock()
+  private var withdrawn = Set<String>()
   init(home: URL) {
     self.home =
       home.path.hasPrefix("/var/") || home.path.hasPrefix("/tmp/")
@@ -35,10 +39,10 @@ final class GrokWindow {
     let created: Date
   }
 
-  private func legacyIndex() throws -> [Entry] {
+  private func legacyIndex() throws -> [Entry]? {
     let url = home.appendingPathComponent(
       "Library/Application Support/Cursor/User/globalStorage/state.vscdb")
-    if ReadOnlySQLiteConnection.fileStatus(url.path) == .missing { return [] }
+    if ReadOnlySQLiteConnection.fileStatus(url.path) == .missing { return nil }
     guard GrokFile.isDirectory(url.deletingLastPathComponent()),
       let db = ReadOnlySQLiteConnection(url: url)
     else { throw SourceIssue.unavailable }
@@ -195,6 +199,9 @@ final class GrokWindow {
     var migrating = [Native]()
     var paths = [String: URL]()
     var partial = false
+    var hidden = Set<String>()
+    var hasRenderer = false
+    var denied = Set<String>()
   }
 
   private func catalog() throws -> Catalog {
@@ -224,6 +231,12 @@ final class GrokWindow {
           result.partial = true
           continue
         }
+        if ["isArchived", "isHidden", "isDeleted"].contains(where: {
+          AgentLogFormat.flag(row[$0]) && row[$0] as? Bool == true
+        }) {
+          result.hidden.insert(Self.key(id))
+          continue
+        }
         guard !GrokData.excluded(row), row["isDraft"] as? Bool != true,
           row["isHidden"] as? Bool != true, row["parentComposerId"] == nil
         else { continue }
@@ -234,14 +247,27 @@ final class GrokWindow {
       }
     }
     let old: [Entry]
-    do { old = try legacyIndex() } catch {
-      guard !metadata.isEmpty else { throw error }
+    do {
+      let entries = try legacyIndex()
+      result.hasRenderer = entries != nil
+      old = entries ?? []
+    } catch {
+      // An explicit host archive remains authoritative even when the
+      // legacy index is down and there are no other visible native rows.
+      guard !metadata.isEmpty || !result.hidden.isEmpty else { throw error }
       result.partial = true
       old = []
     }
     let newer = files(Set(metadata.map(\.id)), at: host.appendingPathComponent("projects"))
     let migrated = Set(metadata.filter { $0.migrated && newer[$0.id] == nil }.map(\.id))
-    result.legacy = old.filter { !owned.contains(Self.key($0.id)) || migrated.contains($0.id) }
+    // An archived host conversation must not leak back through a legacy
+    // renderer copy while its visibility manifest rotates or disappears.
+    let visible = metadata.map { Self.key($0.id) }
+    result.denied = visibility.withLock { withdrawn }.subtracting(visible).union(result.hidden)
+    result.legacy = old.filter {
+      let key = Self.key($0.id)
+      return !result.denied.contains(key) && (!owned.contains(key) || migrated.contains($0.id))
+    }
     let retained = Set(result.legacy.map(\.id))
     result.native = metadata.filter { !retained.contains($0.id) }
     result.migrating = metadata.filter { retained.contains($0.id) }
@@ -348,7 +374,12 @@ final class GrokWindow {
 
   func sessions(now: Date) throws -> [AgentSession] {
     partial = false
+    confirmedHiddenIDs.removeAll()
     var catalog = try catalog()
+    if sawRenderer && !catalog.hasRenderer { partial = true }
+    if catalog.hasRenderer { sawRenderer = true }
+    visibility.withLock { withdrawn = catalog.denied }
+    confirmedHiddenIDs = catalog.hidden
     // Before the first host transcript is flushed, a migrated conversation
     // still points at the previous renderer answer. Suppress it during handoff.
     for item in catalog.migrating {
@@ -416,17 +447,15 @@ final class GrokWindow {
     }
   }
 
-  func activate(_ id: String, completion: @escaping (Bool) -> Void) {
+  func activate(_ id: String, completion: @escaping (JumpIssue?) -> Void) {
     // There is no verified per-chat URI. Only activate the signed-in desktop app.
     DispatchQueue.global(qos: .userInitiated).async { [self] in
       let valid = (try? catalog().paths.keys.contains { Self.key($0) == id }) == true
       DispatchQueue.main.async { [self] in
-        guard valid, let app = Self.installed(home: home) else {
-          completion(false)
-          return
-        }
+        guard valid else { completion(.sourceUnavailable); return }
+        guard let app = Self.installed(home: home) else { completion(.unavailable); return }
         NSWorkspace.shared.openApplication(at: app, configuration: .init()) { running, error in
-          completion(error == nil && running?.bundleIdentifier == Self.bundleID)
+          completion(error == nil && running?.bundleIdentifier == Self.bundleID ? nil : .unavailable)
         }
       }
     }

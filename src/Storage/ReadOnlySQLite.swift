@@ -34,8 +34,7 @@ final class ReadOnlySQLiteConnection {
         return (info.st_mode & S_IFMT) == S_IFREG ? .regular : .unsafe
     }
 
-    init?(url: URL, busyTimeoutMs: Int32 = 200, rechecking: Bool = false) {
-        guard rechecking || SQLitePolicy.allowed else { return nil }
+    init?(url: URL, busyTimeoutMs: Int32 = 200) {
         let path = url.path
         guard Self.fileStatus(path) == .regular else { return nil }
         let wal = Self.fileStatus(path + "-wal")

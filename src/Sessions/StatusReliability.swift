@@ -21,15 +21,10 @@ enum SourceIssue: Error {
 
 extension ProviderSnapshotStatus {
     var summary: String? {
-        let name = provider.rawValue
-        switch issue {
-        case .incompatible: return "\(name) 数据格式不兼容"
-        case .unavailable: return count > 0 ? "\(name) \(count)（缓存）" : "\(name) 读取失败"
-        case .partial: return "\(name) \(count)（部分数据不可用）"
-        case nil:
-            guard count > 0 else { return nil }
-            return provider == .codex ? "Codex 桌面 \(desktopCount)/CLI \(cliCount)" : "\(name) \(count)"
-        }
+        // Diagnostics remain available to checks. The menu describes only the
+        // data that can actually be used in this sample.
+        guard count > 0 else { return nil }
+        return provider == .codex ? "Codex 桌面 \(desktopCount)/CLI \(cliCount)" : "\(provider.rawValue) \(count)"
     }
 }
 
@@ -85,7 +80,13 @@ final class LocalCompletionTracker {
             let old = previous[key]
             var current = Observation(s)
             let same = old.map { current.sameTurn(as: $0) } ?? false
-            let recovering = interrupted.contains(s.provider) || failed.contains(s.provider)
+            // Start + Stop may arrive in one FIFO batch after the reader
+            // failed. Only a new, witnessed turn bypasses the recovery guard.
+            let liveTurn = s.observedHookTurn && s.started.map { start in
+                start > (previousPoll[s.provider] ?? .distantPast) && start <= s.updated &&
+                    start <= now.addingTimeInterval(1)
+            } == true
+            let recovering = !liveTurn && (interrupted.contains(s.provider) || failed.contains(s.provider))
             let observed = same && old?.phase.isActive == true && s.updated >= (old?.updated ?? .distantPast)
             // A complete turn between polls needs a real new start. Discovery
             // time and updated_at alone are never evidence of a new turn.
@@ -106,7 +107,7 @@ final class LocalCompletionTracker {
                 current.delivered = old.delivered
                 current.localUnread = old.localUnread
             }
-            let newCompletion = !recovering && !current.delivered && (observed || short)
+            let newCompletion = !recovering && !current.delivered && (observed || short || (liveTurn && !same))
             // WorkBuddy can report Stop before its SQLite unread bit changes.
             // Carry only a witnessed completion, never a cold or recovered row.
             var lateUnread = false
@@ -132,7 +133,10 @@ final class LocalCompletionTracker {
                     current.localUnread = false
                 }
                 current.delivered = true
-            } else {
+            } else if !s.phase.isActive || !current.delivered {
+                // A temporary same-turn approval can mask a completed Hook.
+                // Keep its unread bit until a receipt, terminal replacement
+                // or new turn. Falling back must not replay the notification.
                 current.localUnread = false
             }
             // A successful Kajo jump takes priority over a repeated native

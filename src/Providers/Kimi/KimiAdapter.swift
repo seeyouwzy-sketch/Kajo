@@ -8,7 +8,7 @@ struct KimiConnection: Equatable {
 
     init(_ snapshot: MultiAgentSnapshot? = nil) {
         guard let status = snapshot?.statuses.first(where: { $0.provider == .kimi }),
-              status.issue == nil else { return }
+              !status.failed else { return }
         desktop = status.desktopCount
         cli = status.cliCount
     }
@@ -24,6 +24,8 @@ struct KimiConnection: Equatable {
 
 final class KimiAdapter: AgentStream {
     private(set) var snapshotIssue: SourceIssue?
+    private(set) var confirmedHiddenIDs = Set<String>()
+    private var observedRoots = Set<URL>()
     let provider: AgentProvider = .kimi
     static let desktopBundle = "com.kimi.code.desktop"
     private let roots: [URL]
@@ -54,22 +56,29 @@ final class KimiAdapter: AgentStream {
 
     func pollStream() throws -> [StreamedSession] {
         snapshotIssue = nil
+        confirmedHiddenIDs.removeAll(keepingCapacity: true)
         let date = now()
         var keep = [String: KimiReader]()
         var sessions = [String: StreamedSession]()
         var ambiguous = Set<String>()
         for root in roots {
-            guard let directory = KimiDirectory(root: root) else { continue }
+            guard let directory = KimiDirectory(root: root) else {
+                if observedRoots.contains(root) { snapshotIssue = .partial }
+                continue
+            }
+            observedRoots.insert(root)
             let projects = KimiDirectory.managedProjects(for: root)
-            directory.visit { id, projectID, file, state in
+            directory.visit(unreadable: { self.snapshotIssue = .partial },
+                            hidden: { self.confirmedHiddenIDs.insert($0) }) { id, projectID, file, state in
                 let key = file.path
                 let reader = readers[key] ?? KimiReader()
                 guard var item = reader.read(file, id: id, state: state, now: date)
                 else {
-                    if file.info.st_size > 0 { snapshotIssue = .partial }
+                    // A newly rotated file can be empty while the session still
+                    // exists. It cannot disprove an independently observed Hook.
+                    snapshotIssue = .partial
                     return
                 }
-                if reader.usedCache { snapshotIssue = .partial }
                 keep[key] = reader
                 if let projectID, ["projectId", "project_id"].allSatisfy({
                     state[$0] == nil || state[$0] as? String == projectID
@@ -83,6 +92,7 @@ final class KimiAdapter: AgentStream {
                 sessions[id] = StreamedSession(item, replies: reader.replies)
             }
         }
+        confirmedHiddenIDs.subtract(sessions.keys)
         for id in ambiguous { sessions[id]?.session.registeredProject = nil }
         readers = keep
         return sessions.values.sorted(by: StreamedSession.recentFirst)
@@ -115,19 +125,22 @@ final class KimiAdapter: AgentStream {
     }
 
     func open(_ detail: LiveDetail, completion: @escaping (Bool) -> Void) {
+        openVerified(detail) { completion($0 == nil) }
+    }
+
+    func openVerified(_ detail: LiveDetail, completion: @escaping (JumpIssue?) -> Void) {
         guard detail.provider == provider, detail.client == .desktop,
-              let url = Self.link(detail.nativeID), detail.targetURL == url.absoluteString,
-              let app = locateDesktop(Self.desktopBundle), app.isFileURL,
-              Bundle(url: app)?.bundleIdentifier == Self.desktopBundle else {
-            completion(false)
-            return
-        }
+              let url = Self.link(detail.nativeID), detail.targetURL == url.absoluteString
+        else { completion(.sourceUnavailable); return }
+        guard let app = locateDesktop(Self.desktopBundle), app.isFileURL,
+              Bundle(url: app)?.bundleIdentifier == Self.desktopBundle
+        else { completion(.unavailable); return }
         DispatchQueue.global(qos: .userInitiated).async {
             let target = self.target(detail)
             DispatchQueue.main.async {
-                guard target == url else { completion(false); return }
+                guard target == url else { completion(.sourceUnavailable); return }
                 NSWorkspace.shared.open([url], withApplicationAt: app, configuration: .init()) { running, error in
-                    DispatchQueue.main.async { completion(error == nil && running?.bundleIdentifier == Self.desktopBundle) }
+                    DispatchQueue.main.async { completion(error == nil && running?.bundleIdentifier == Self.desktopBundle ? nil : .unavailable) }
                 }
             }
         }
@@ -168,13 +181,18 @@ private final class KimiDirectory {
         KimiDirectory(fd: openat(fd, name, Self.flags | O_DIRECTORY), path: path + "/" + name)
     }
 
-    private func names() -> [String] {
+    private func names(_ unreadable: () -> Void) -> [String] {
         let copy = dup(fd)
-        guard copy >= 0 else { return [] }
-        guard let dir = fdopendir(copy) else { close(copy); return [] }
+        guard copy >= 0 else { unreadable(); return [] }
+        guard let dir = fdopendir(copy) else { close(copy); unreadable(); return [] }
         defer { closedir(dir) }
         var names = [String]()
-        while let entry = readdir(dir) {
+        while true {
+            errno = 0
+            guard let entry = readdir(dir) else {
+                if errno != 0 { unreadable() }
+                break
+            }
             let name = withUnsafeBytes(of: entry.pointee.d_name) {
                 String(decoding: $0.prefix(Int(entry.pointee.d_namlen)), as: UTF8.self)
             }
@@ -230,44 +248,59 @@ private final class KimiDirectory {
 
     typealias Visitor = (String, String?, KimiFile, KimiObject) -> Void
 
-    func visit(only target: String? = nil, _ body: Visitor) {
-        for name in names() {
-            guard let folder = child(name) else { continue }
+    func visit(only target: String? = nil, unreadable: () -> Void = {}, hidden: (String) -> Void = { _ in },
+               _ body: Visitor) {
+        for name in names(unreadable) {
+            guard let folder = child(name) else {
+                if errno != ENOTDIR && errno != ENOENT { unreadable() }
+                continue
+            }
             if folder.isSession {
-                if target == nil || target == name { folder.load(name, projectID: nil, body) }
+                if target == nil || target == name { folder.load(name, nil, unreadable, hidden, body) }
             } else if let target {
-                folder.child(target)?.load(target, projectID: name, body)
+                folder.child(target)?.load(target, name, unreadable, hidden, body)
             } else {
-                for id in folder.names() { folder.child(id)?.load(id, projectID: name, body) }
+                for id in folder.names(unreadable) {
+                    guard let child = folder.child(id) else {
+                        if errno != ENOTDIR && errno != ENOENT { unreadable() }
+                        continue
+                    }
+                    child.load(id, name, unreadable, hidden, body)
+                }
             }
         }
     }
 
-    private func load(_ id: String, projectID: String?, _ body: Visitor) {
+    private func load(_ id: String, _ projectID: String?, _ unreadable: () -> Void,
+                      _ hidden: (String) -> Void, _ body: Visitor) {
         guard KimiAdapter.validID(id) else { return }
         var state = KimiObject()
         if exists("state.json") {
             guard let source = file("state.json"), source.info.st_size <= 2_097_152,
                   let bytes = try? source.handle.read(upToCount: 2_097_153), bytes.count == source.info.st_size,
-                  let object = try? JSONSerialization.jsonObject(with: bytes) as? KimiObject else { return }
-            guard object["archived"] == nil || AgentLogFormat.flag(object["archived"]) else {return}
+                  let object = try? JSONSerialization.jsonObject(with: bytes) as? KimiObject,
+                  object["id"] == nil || object["id"] as? String == id,
+                  object["version"] == nil || AgentLogFormat.number(object["version"]) == 2,
+                  object["archived"] == nil || AgentLogFormat.flag(object["archived"]),
+                  object["hidden"] == nil || AgentLogFormat.flag(object["hidden"])
+            else { unreadable(); return }
             state = object
-            if state["archived"] as? Bool == true { return }
-            if let archivedAt = state["archivedAt"], !(archivedAt is NSNull) { return }
-            guard state["id"] == nil || state["id"] as? String == id,
-                  state["version"] == nil || AgentLogFormat.number(state["version"]) == 2,
-                  state["parentId"] == nil || state["parentId"] is NSNull,
-                  state["parent_id"] == nil || state["parent_id"] is NSNull,
-                  state["hidden"] == nil || (AgentLogFormat.flag(state["hidden"]) && state["hidden"] as? Bool == false)
-            else { return }
+            if state["archived"] as? Bool == true || state["hidden"] as? Bool == true ||
+                ["archivedAt", "parentId", "parent_id"].contains(where: { state[$0] != nil && !(state[$0] is NSNull) }) {
+                hidden(id)
+                return
+            }
             if let visibility = state["visibility"] {
-                guard let clients = visibility as? [String], !Set(clients).isDisjoint(with: ["desktop", "cli"]) else { return }
+                guard let clients = visibility as? [String] else { unreadable(); return }
+                guard !Set(clients).isDisjoint(with: ["desktop", "cli"]) else { hidden(id); return }
             }
         }
         // Never descend into any sibling of agents/main, even for archived parents.
         let main = child("agents")?.child("main") ?? self
         if let source = main.file("wire.jsonl") ?? main.file("transcript.jsonl") {
             body(id, projectID, source, state)
+        } else if !state.isEmpty || main.exists("wire.jsonl") || main.exists("transcript.jsonl") {
+            unreadable()
         }
     }
 }
@@ -314,13 +347,10 @@ private final class KimiReader {
         }
     }
 
-    private(set) var usedCache = false
     private(set) var replies: ReplyStream?
     private var cursor = Cursor()
-    private var stable: (version: Version, session: AgentSession)?
 
     func read(_ file: KimiFile, id: String, state: KimiObject, now: Date) -> AgentSession? {
-        usedCache = false
         let fd = file.handle.fileDescriptor
         // Allocate once per scan, not once per chunk or per cached session.
         let buffer = UnsafeMutableRawBufferPointer.allocate(byteCount: 65536, alignment: 16)
@@ -338,11 +368,9 @@ private final class KimiReader {
                 cursor = candidate
                 let result = wire.session(id: id, state: state, modified: before.modified, now: now)
                 replies = result?.phase == .running ? wire.replies : nil
-                stable = result.map { (before, $0) }
                 return result
             } catch is AgentLogFormat.Failure {
                 cursor=Cursor()
-                stable=nil
                 replies=nil
                 return nil
             } catch {
@@ -351,12 +379,10 @@ private final class KimiReader {
                 continue
             }
         }
-        guard let stable, stable.version.device == file.info.st_dev,
-              stable.version.inode == file.info.st_ino else { return nil }
-        usedCache = true
-        var item = stable.session
-        item.phase = item.phase.verifiedWait(since: item.updated, now: now)
-        return item
+        // A concurrently rewritten file is not evidence for the previous
+        // approval. A subsequent poll will re-read a stable version.
+        replies = nil
+        return nil
     }
 
     private func readChunk(_ fd: Int32, at offset: Int, remaining: Int,

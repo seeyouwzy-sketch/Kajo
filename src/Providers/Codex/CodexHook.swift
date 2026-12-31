@@ -18,6 +18,10 @@ final class CodexHook {
         if ["ephemeral", "is_ephemeral", "is_internal", "is_meta"].contains(where: { body[$0] as? Bool == true }) {
             return true
         }
+        for key in ["thread_source", "threadSource"] {
+            if let source = body[key], !(source is NSNull),
+               !CodexSessionAdmission.userCreated(source as? String) { return true }
+        }
         guard body["hook_event_name"] as? String == "UserPromptSubmit" else { return false }
         let prompt = body["prompt"] as? String
         return generatedRequest(prompt) || generatedRequest(CardContent.request(prompt))

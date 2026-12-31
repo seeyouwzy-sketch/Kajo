@@ -32,7 +32,7 @@ final class CodexHistory {
         self.connection = conn
         let db = conn.handle
         try SQLitePolicy.verify(db,.history,file)
-        let hasItemID = sqlite3_table_column_metadata(db,nil,"thread_items","item_id",nil,nil,nil,nil,nil) == SQLITE_OK
+        let hasItemID = SQLitePolicy.columns(db, "thread_items").contains("item_id")
         let messageID = hasItemID ? "coalesce(nullif(item_id,''),json_extract(item_json,'$.id'))" : "json_extract(item_json,'$.id')"
         let asyncQuestion = """
             coalesce(json_extract(item_json,'$.delivery'),'')='async'
@@ -92,13 +92,20 @@ final class CodexHistory {
               AND json_type(p.value,'$.text')='text'
             ORDER BY 1
             """
-        guard SQLitePolicy.prepare(db,latest,-1,&turn,nil) == SQLITE_OK,
-              SQLitePolicy.prepare(db,text,-1,&message,nil) == SQLITE_OK,
-              SQLitePolicy.prepare(db,progress,-1,&summary,nil) == SQLITE_OK,
-              SQLitePolicy.prepare(db,request,-1,&prompt,nil) == SQLITE_OK,
-              SQLitePolicy.prepare(db,pending,-1,&questions,nil) == SQLITE_OK else {
+        guard SQLitePolicy.prepare(db, latest, -1, &turn, nil) == SQLITE_OK else {
             throw SourceIssue.sqlite(db)
         }
+        // A turn's status is independent of the optional item queries.
+        guard SQLitePolicy.hasTable(db, "thread_items") else { return }
+        func prepare(_ sql: String) -> OpaquePointer? {
+            var statement: OpaquePointer?
+            guard SQLitePolicy.prepare(db, sql, -1, &statement, nil) == SQLITE_OK else { return nil }
+            return statement
+        }
+        message = prepare(text)
+        summary = prepare(progress)
+        prompt = prepare(request)
+        questions = prepare(pending)
     }
 
     deinit {
@@ -111,7 +118,7 @@ final class CodexHistory {
     }
 
     func latest(_ id: String) throws -> CodexTurn? {
-        guard let turn, let message, let db = connection?.handle else { throw SourceIssue.unavailable }
+        guard let turn, let db = connection?.handle else { throw SourceIssue.unavailable }
         func next(_ stmt: OpaquePointer) throws -> Bool {
             switch SQLitePolicy.step(stmt) {
             case SQLITE_ROW: return true
@@ -119,9 +126,9 @@ final class CodexHistory {
             default: throw SourceIssue.sqlite(db)
             }
         }
-        defer { sqlite3_reset(turn); sqlite3_reset(message) }
+        defer { sqlite3_reset(turn); sqlite3_clear_bindings(turn) }
         let copy = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
-        sqlite3_bind_text(turn,1,id,-1,copy)
+        guard sqlite3_bind_text(turn, 1, id, -1, copy) == SQLITE_OK else { return nil }
         guard try next(turn) else { return nil }
         guard let key = sqlite3_column_text(turn,0), let state = sqlite3_column_text(turn,1),
               sqlite3_column_bytes(turn,0) > 0 else { throw SourceIssue.incompatible }
@@ -140,85 +147,80 @@ final class CodexHistory {
             let n = sqlite3_column_double(stmt,index)
             return n > 0 ? Date(timeIntervalSince1970:n/scale) : nil
         }
+        // Commit each optional result only after its query finishes. One bad
+        // row must not leak half a questionnaire or discard another field.
+        func read<T>(_ statement: OpaquePointer?, _ body: (OpaquePointer) throws -> T) -> T? {
+            guard let statement else { return nil }
+            defer { sqlite3_reset(statement); sqlite3_clear_bindings(statement) }
+            guard sqlite3_bind_text(statement, 1, id, -1, copy) == SQLITE_OK,
+                  sqlite3_bind_text(statement, 2, turnID, -1, copy) == SQLITE_OK else { return nil }
+            return try? body(statement)
+        }
         let start = date(turn,2)
         var update = date(turn,3)
-        var content = ""
-        var messageID: String?
-        var ordinal: Int64 = -1
-        var isFinal = false
-        var reasoningSummary: String?
-        sqlite3_bind_text(message,1,id,-1,copy)
-        sqlite3_bind_text(message,2,turnID,-1,copy)
-        // Keep the one-row lookup for inactive threads. Active threads need
-        // every public item between polls, including equal timestamps.
-        sqlite3_bind_int(message,3,phase == .running ? Int32(ReplyStream.limit) : 1)
-        sqlite3_bind_int(message,4,0)
+        typealias Message = (id: String?, text: String, at: Date?, ordinal: Int64, final: Bool)
+        let messages: [Message] = read(message) { stmt in
+            let limit = phase == .running ? Int32(ReplyStream.limit) : 1
+            guard sqlite3_bind_int(stmt, 3, limit) == SQLITE_OK, sqlite3_bind_int(stmt, 4, 0) == SQLITE_OK
+            else { throw SourceIssue.sqlite(db) }
+            var items = [Message]()
+            while try next(stmt) {
+                let text = sqlite3_column_text(stmt, 0).map { String(cString: $0) } ?? ""
+                let key = sqlite3_column_text(stmt, 4).map { String(cString: $0) } ?? ""
+                let kind = sqlite3_column_text(stmt, 3).map { String(cString: $0) }
+                items.append((key.isEmpty ? nil : key, text, date(stmt, 1, scale: 1000), sqlite3_column_int64(stmt, 2),
+                              kind == "final" || kind == "final_answer"))
+            }
+            return items
+        } ?? []
+        let last = messages.first
+        update = update ?? last?.at
         var replies = ReplyStream()
-        if try next(message) {
-            if let str = sqlite3_column_text(message,0) { content = String(cString:str) }
-            if let key = sqlite3_column_text(message,4),sqlite3_column_bytes(message,4)>0 {
-                messageID = String(cString:key)
-            }
-            update = update ?? date(message,1,scale:1000)
-            ordinal = sqlite3_column_int64(message,2)
-            if let raw = sqlite3_column_text(message,3) {
-                isFinal = ["final","final_answer"].contains(String(cString:raw))
-            }
-            if phase == .running {
-                var tail = [(String, String)]()
-                repeat {
-                    if let bytes = sqlite3_column_text(message,0) {
-                        let key = sqlite3_column_text(message,4).map { String(cString:$0) } ?? ""
-                        let item = key.isEmpty ? "ordinal:\(sqlite3_column_int64(message,2))" : key
-                        tail.append((item, String(cString:bytes)))
-                    }
-                } while try next(message)
-                for (id, text) in tail.reversed() { replies.put(id:id, text:text) }
+        if phase == .running {
+            for item in messages.reversed() {
+                replies.put(id: item.id ?? "ordinal:\(item.ordinal)", text: item.text)
             }
         }
-        if phase == .running, !isFinal, let summary {
-            defer { sqlite3_reset(summary) }
-            sqlite3_bind_text(summary,1,id,-1,copy)
-            sqlite3_bind_text(summary,2,turnID,-1,copy)
-            sqlite3_bind_int64(summary,3,ordinal)
-            if try next(summary), let raw = sqlite3_column_text(summary,0),
-               let visible = CodexTurn.publicSummary(String(cString:raw)) {
-                reasoningSummary = visible
-                if let at = date(summary,1,scale:1000) { update = max(at, update ?? .distantPast) }
-            }
+        var reasoningSummary: String?
+        if phase == .running, last?.final != true, let summary = read(summary, { stmt -> (String, Date?) in
+            guard sqlite3_bind_int64(stmt, 3, last?.ordinal ?? -1) == SQLITE_OK, try next(stmt),
+                  let raw = sqlite3_column_text(stmt, 0),
+                  let visible = CodexTurn.publicSummary(String(cString: raw)) else { throw SourceIssue.unavailable }
+            return (visible, date(stmt, 1, scale: 1000))
+        }) {
+            reasoningSummary = summary.0
+            if let at = summary.1 { update = max(at, update ?? .distantPast) }
         }
-        var question: String?
-        if let prompt {
-            defer { sqlite3_reset(prompt) }
-            sqlite3_bind_text(prompt,1,id,-1,copy)
-            sqlite3_bind_text(prompt,2,turnID,-1,copy)
-            while try next(prompt) {
-                guard let raw = sqlite3_column_text(prompt,0) else { continue }
-                let text = CardContent.request(String(cString:raw))
-                if !text.isEmpty { question = text }
+        let question = read(prompt) { stmt in
+            var result: String?
+            while try next(stmt) {
+                guard let raw = sqlite3_column_text(stmt, 0) else { continue }
+                let text = CardContent.request(String(cString: raw))
+                if !text.isEmpty { result = text }
             }
-        }
+            return result
+        } ?? nil
         var pending = CodexQuestions()
-        if phase.isActive, let questions {
-            defer { sqlite3_reset(questions) }
-            sqlite3_bind_text(questions,1,id,-1,copy)
-            sqlite3_bind_text(questions,2,turnID,-1,copy)
-            while try next(questions) {
-                guard let value = sqlite3_column_text(questions,3),
-                      let at = date(questions,1,scale:1000) else { continue }
-                if let key = sqlite3_column_text(questions,2) {
-                    let data = Data(bytes:value,count:Int(sqlite3_column_bytes(questions,3)))
-                    if let items = try? JSONSerialization.jsonObject(with:data) as? [Any] {
-                        pending.add(id:String(cString:key),items:items,at:at)
+        if phase.isActive {
+            pending = read(questions) { stmt in
+                var forms = CodexQuestions()
+                while try next(stmt) {
+                    guard let value = sqlite3_column_text(stmt, 3), let at = date(stmt, 1, scale: 1000) else { continue }
+                    if let key = sqlite3_column_text(stmt, 2) {
+                        let data = Data(bytes: value, count: Int(sqlite3_column_bytes(stmt, 3)))
+                        if let items = try? JSONSerialization.jsonObject(with: data) as? [Any] {
+                            forms.add(id: String(cString: key), items: items, at: at)
+                        }
+                    } else {
+                        forms.answer(String(cString: value), at: at)
                     }
-                } else {
-                    pending.answer(String(cString:value),at:at)
                 }
-            }
+                return forms
+            } ?? CodexQuestions()
         }
-        return CodexTurn(id:turnID,phase:phase,message:content,started:start,updated:update ?? start,
-                         prompt:question,summary:reasoningSummary,isFinal:isFinal,asyncQuestions:pending,
-                         messageID:messageID,replies:replies)
+        return CodexTurn(id: turnID, phase: phase, message: last?.text ?? "", started: start, updated: update ?? start,
+                         prompt: question, summary: reasoningSummary, isFinal: last?.final ?? false, asyncQuestions: pending,
+                         messageID: last?.id, replies: replies)
     }
 }
 
@@ -297,8 +299,8 @@ extension CodexHistory {
                 }
             }
             sqlite3_reset(stmt)
-            document.partial = status != SQLITE_DONE
-            batch.emit(row.id, document)
+            // Leave a failed query unclaimed so Hook history or the API can answer it.
+            if status == SQLITE_DONE { batch.emit(row.id, document) }
         }
     }
 }

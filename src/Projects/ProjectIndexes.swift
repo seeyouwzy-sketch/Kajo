@@ -1,21 +1,36 @@
 import Foundation
 
-// Called on the serial monitor queue. A missing manager cannot invalidate other sources.
+// A successful index has a short cache. Failure contributes no bindings to
+// this read, without delaying the next attempt or affecting other indexes.
 final class ProjectIndexes {
-    private let adapters: [OrchestratorAdapter]
+    final class Source {
+        private let adapter: OrchestratorAdapter
+        private var cached = [SessionBinding]()
+        private var refreshAfter: TimeInterval = 0
+        var manager: ProjectManager { adapter.manager }
+
+        init(_ adapter: OrchestratorAdapter) { self.adapter = adapter }
+
+        func read(uptime: TimeInterval = ProcessInfo.processInfo.systemUptime) -> [SessionBinding] {
+            if uptime < refreshAfter { return cached }
+            guard let bindings = try? adapter.bindings() else { return [] }
+            cached = bindings.filter { $0.manager == manager }
+            refreshAfter = uptime + 3
+            return cached
+        }
+    }
+    let sources: [Source]
     private let codex: URL
-    private var cached = ProjectLinks()
-    private var refreshAfter: TimeInterval = 0
     private var codexRefresh:TimeInterval = 0
     private var previousCodex = CodexProjects()
 
     init(support: URL = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support"),
          codex: URL = codexHome(), adapters: [OrchestratorAdapter]? = nil) {
         self.codex = codex
-        self.adapters = adapters ?? [
+        self.sources = (adapters ?? [
             KettuProjectAdapter(base: support.appendingPathComponent("Kettu/state")),
             OrcaProjectAdapter(base: support.appendingPathComponent("orca"))
-        ]
+        ]).map(Source.init)
     }
 
     func snapshot(uptime: TimeInterval = ProcessInfo.processInfo.systemUptime) -> ProjectLinks {
@@ -25,24 +40,16 @@ final class ProjectIndexes {
     }
 
     func legacyProjects(uptime: TimeInterval = ProcessInfo.processInfo.systemUptime) -> CodexProjects {
-        guard SQLitePolicy.allowed else {return .unavailable}
         if uptime >= codexRefresh {
-            previousCodex=(try? readCodex()) ?? .unavailable
+            guard let result = try? readCodex() else { return .unavailable }
+            previousCodex = result
             codexRefresh=uptime+3
         }
         return previousCodex
     }
 
     func managers(uptime: TimeInterval = ProcessInfo.processInfo.systemUptime) -> ProjectLinks {
-        if uptime < refreshAfter { return cached }
-        var bindings = [SessionBinding]()
-        for adapter in adapters {
-            guard let sessions = try? adapter.bindings() else { continue }
-            bindings += sessions.filter { $0.manager == adapter.manager }
-        }
-        cached = ProjectLinks(managed: bindings)
-        refreshAfter = uptime + 3
-        return cached
+        ProjectLinks(managed: sources.flatMap { $0.read(uptime: uptime) })
     }
 
     private func readCodex() throws -> CodexProjects {

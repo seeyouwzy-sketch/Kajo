@@ -2,7 +2,7 @@ import Foundation
 
 /// Validate a complete, recognized envelope before touching its projection. Callers
 /// own the candidate (one file, or one session for multiplexed logs) and discard
-/// it on error. A file mismatch never trips the global SQLite circuit breaker.
+/// it on error. A file mismatch is local to the affected reader.
 enum AgentLogFormat {
     typealias Object = [String: Any]
     enum Failure: Error { case incompatible }

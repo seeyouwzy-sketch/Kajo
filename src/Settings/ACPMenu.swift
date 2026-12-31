@@ -28,7 +28,7 @@ final class ACPMenu: NSObject {
     private var selected = Set<AgentProvider>()
     private(set) var results = [AgentProvider: String]()
     private var timer: Timer?
-    private let queue = DispatchQueue(label: "Kajo.ACP", qos: .utility)
+    private let queue = DispatchQueue(label: "Kajo.ACP", qos: .utility, attributes: .concurrent)
     private let receive: (AgentProvider, [String: ACPIndex.Entry]) -> Void
 
     init(receive: @escaping (AgentProvider, [String: ACPIndex.Entry]) -> Void) { self.receive = receive }
@@ -128,13 +128,11 @@ final class ACPMenu: NSObject {
                     self.controls[i].title = host.provider.rawValue + " · 列表 \(index.count) 条"
                     self.results[host.provider] = "CLI 已连接 · \(index.count) 条"
                     self.receive(host.provider, index)
-                case .failure(let error):
-                    let reason = (error as? ACPIndex.Failure)?.message ?? "查询失败"
-                    self.controls[i].title = host.provider.rawValue + " · " + reason + "，点此重试"
-                    self.controls[i].state = .off
-                    self.results[host.provider] = "CLI 暂不可用，沿用本地读取"
-                    self.enabled[i] = nil
-                    self.last[i] = nil
+                case .failure:
+                    // A single failed query does not revoke the user's choice.
+                    // The timer and a subsequent hook can retry independently.
+                    self.controls[i].title = host.provider.rawValue + " · 已启用"
+                    self.results[host.provider] = nil
                     self.receive(host.provider, [:])
                 }
             }

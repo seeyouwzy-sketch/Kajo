@@ -3,6 +3,7 @@ import SQLite3
 import Darwin
 
 struct AntigravityNote {
+    var available = false
     var title = ""
     var archived = false
     var viewed: Date?
@@ -11,6 +12,7 @@ struct AntigravityNote {
         guard let file = try? AntigravityFile(url), file.stamp.size <= 65536,
               let bytes = try? file.handle.read(upToCount: 65537), bytes.count <= 65536,
               String(data: bytes, encoding: .utf8) != nil else { return }
+        available = true
         // Lex strings and comments before interpreting field names. Octal escapes
         // consume at most three digits and represent bytes, not Unicode scalars.
         var input = bytes[...]
@@ -110,6 +112,7 @@ struct AntigravityWAL {
 // Only the workspace, parent and timestamps are needed. Never select step_payload,
 // permissions, generation data or executor state.
 struct AntigravityMetadata {
+    var hasDatabase = false
     var child = false
     var cwd: String?
     var created: Date?
@@ -121,9 +124,9 @@ struct AntigravityMetadata {
         guard let file = try AntigravityFile(url) else {
             return // A transcript can exist without a database.
         }
+        hasDatabase = true
         let walURL = URL(fileURLWithPath: url.path + "-wal")
         let wal = try AntigravityFile(walURL)
-        guard SQLitePolicy.allowed else {return nil}
         if let wal, wal.stamp.size > 0 {
             // Even mode=ro may write the source SHM. Clone stable file descriptors
             // into a private directory and let SQLite rebuild only its own WAL index.
@@ -151,36 +154,34 @@ struct AntigravityMetadata {
         defer { SQLitePolicy.close(db) }
         let flags = SQLITE_OPEN_READONLY | SQLITE_OPEN_URI | SQLITE_OPEN_NOFOLLOW
         let uri = url.absoluteString + (immutable ? "?mode=ro&immutable=1" : "?mode=ro")
-        guard SQLitePolicy.allowed, sqlite3_open_v2(uri, &db, flags, nil) == SQLITE_OK else { return false }
+        guard sqlite3_open_v2(uri, &db, flags, nil) == SQLITE_OK else { return false }
         sqlite3_limit(db, SQLITE_LIMIT_LENGTH, 1 << 20)
         guard let db, (try? SQLitePolicy.verify(db,.antigravity,original)) != nil else {return false}
-        var valid = true
-        func first(_ query: String, _ consume: (OpaquePointer) -> Void) {
+        @discardableResult
+        func first(_ query: String, _ consume: (OpaquePointer) -> Void) -> Bool {
             var statement: OpaquePointer?
             defer { sqlite3_finalize(statement) }
             guard SQLitePolicy.prepare(db, query, -1, &statement, nil) == SQLITE_OK,
-                  let statement else { valid = false; return }
+                  let statement else { return false }
             switch SQLitePolicy.step(statement) {
             case SQLITE_ROW: consume(statement)
             case SQLITE_DONE: break
-            default: valid = false
+            default: return false
             }
+            return true
         }
         func blob(_ stmt: OpaquePointer) -> Proto {
             guard let bytes = sqlite3_column_blob(stmt, 0) else { return Proto([]) }
             return Proto(Array(UnsafeRawBufferPointer(start: bytes, count: Int(sqlite3_column_bytes(stmt, 0))))[...])
         }
-        func has(_ table: String) -> Bool {
-            var found = false
-            first("SELECT 1 FROM sqlite_master WHERE type='table' AND name='\(table)'") { _ in found = true }
-            return found
-        }
-        guard has("parent_references") || has("trajectory_metadata_blob") || has("steps") else { return false }
-        if has("parent_references") {
-            first("SELECT 1 FROM parent_references LIMIT 1") { _ in child = true }
-        }
-        if has("trajectory_metadata_blob") {
-            first("SELECT data FROM trajectory_metadata_blob LIMIT 1") { stmt in
+        // Either table can identify a child. A damaged identity source
+        // cannot be treated as proof that this is a visible main session.
+        guard !SQLitePolicy.invalidTable(db, "parent_references"),
+              !SQLitePolicy.invalidTable(db, "trajectory_metadata_blob") else { return false }
+        if SQLitePolicy.hasTable(db, "parent_references"),
+           !first("SELECT 1 FROM parent_references LIMIT 1", { _ in child = true }) { return false }
+        if SQLitePolicy.hasTable(db, "trajectory_metadata_blob") {
+            let readable = first("SELECT data FROM trajectory_metadata_blob LIMIT 1") { stmt in
                 blob(stmt).visit { key, field in
                     switch key {
                     case 1: field.visit { k, v in
@@ -193,19 +194,27 @@ struct AntigravityMetadata {
                     }
                 }
             }
+            guard readable else { return false }
         }
-        guard valid, has("steps") else { return valid }
-        first("SELECT metadata,idx,step_type,status FROM steps ORDER BY idx DESC LIMIT 1") { stmt in
-            if (1...3).allSatisfy({ sqlite3_column_type(stmt, Int32($0)) == SQLITE_INTEGER }),
-               sqlite3_column_int64(stmt, 2) == 132, sqlite3_column_int64(stmt, 3) == 9 {
-                waitingStep = Int(sqlite3_column_int64(stmt, 1))
+        // Step timestamps, approval and the latest user step are independent
+        // supplements. Failure here must not discard an admitted transcript.
+        let fields = SQLitePolicy.columns(db, "steps")
+        if fields.contains("metadata") {
+            let status = fields.isSuperset(of: ["step_type", "status"]) ? ",idx,step_type,status" : ""
+            first("SELECT metadata\(status) FROM steps ORDER BY idx DESC LIMIT 1") { stmt in
+                if !status.isEmpty, (1...3).allSatisfy({ sqlite3_column_type(stmt, Int32($0)) == SQLITE_INTEGER }),
+                   sqlite3_column_int64(stmt, 2) == 132, sqlite3_column_int64(stmt, 3) == 9 {
+                    waitingStep = Int(sqlite3_column_int64(stmt, 1))
+                }
+                blob(stmt).visit { key, value in if key == 1 { updated = value.date } }
             }
-            blob(stmt).visit { key, value in if key == 1 { updated = value.date } }
         }
-        first("SELECT idx FROM steps WHERE step_type=14 ORDER BY idx DESC LIMIT 1") {
-            turnID = "step-\(sqlite3_column_int64($0, 0))"
+        if fields.contains("step_type") {
+            first("SELECT idx FROM steps WHERE step_type=14 ORDER BY idx DESC LIMIT 1") {
+                turnID = "step-\(sqlite3_column_int64($0, 0))"
+            }
         }
-        return valid
+        return true
     }
 }
 

@@ -21,6 +21,30 @@ extension CodexRecord {
 }
 
 private extension CodexTurn {
+    // A missing item page changes neither the turn identity nor the phase
+    // proven by its header. Fill visible fields only, never an actionable
+    // question. Keep the reply text, ID and stream from one observation.
+    func fillingDisplay(from other: CodexTurn, fullServerPage: Bool = false) -> CodexTurn {
+        guard let id, id == other.id else { return self }
+        // The summary may repeat the opening prompt and an older reply.
+        // A complete page in this poll includes subsequent user messages.
+        let useOtherBody: Bool
+        if fullServerPage {
+            let newerPreview = (updated ?? .distantPast) > (other.updated ?? .distantPast)
+            useOtherBody = phase == other.phase && (message.isEmpty || (!other.message.isEmpty && !newerPreview))
+        } else {
+            // Do not label locally cached work in progress as a finished answer.
+            useOtherBody = message.isEmpty && (phase == other.phase || other.isFinal)
+        }
+        let body = useOtherBody ? other : self
+        let last = fullServerPage ? [updated, other.updated].compactMap { $0 }.max() : updated ?? other.updated
+        return CodexTurn(id: id, phase: phase, message: body.message,
+            started: started ?? other.started, updated: last,
+            prompt: fullServerPage ? other.prompt ?? prompt : prompt ?? other.prompt,
+            summary: fullServerPage ? body.summary : summary, isFinal: body.isFinal,
+            messageID: body.messageID, replies: body.replies)
+    }
+
     /// The history page is authoritative for terminal states. A newer event
     /// can replace its progress, but question/reply evidence from either side
     /// belongs to the whole turn, independent of which message is newest.
@@ -91,9 +115,11 @@ final class CodexAdapter: AgentStream {
     let home: URL
     private let catalog: CodexCatalog
     private let server: CodexAppServer?
+    // Local to this reader, used by the opt-in source comparison. Never
+    // change another adapter's ability to query SQLite to simulate an outage.
+    private let serverOnly: Bool
     private var unownedImports=[CodexRecord]()
     private var nextImportCheck=Date.distantPast
-    private var revisions = [String:String]()
     private var serverIDs = Set<String>()
     private var usingServer=false
     private var hiddenManaged = Set<String>()
@@ -106,16 +132,25 @@ final class CodexAdapter: AgentStream {
     private(set) var snapshotIssue: SourceIssue?
     private var hadHistory = false
     private var readers = [URL: CodexRollout]()
-    private typealias IndexedTurn = (path: URL, updated: Date, turn: CodexTurn)
+    private struct IndexedTurn {
+        let path: URL
+        let updated: Date
+        var turn: CodexTurn
+        let revision: String?
+        let confirmedByServer: Bool
+    }
     private var indexed = [String: IndexedTurn]()
     private(set) var liveStatus: CodexLiveStatus
     let jump: CodexJump
 
-    static func live(home: URL = codexHome()) -> CodexAdapter {
-        CodexAdapter(home:home,status:CodexLiveStatus.desktop(home:home),server:CodexAppServer(home:home))
+    static func live(home: URL = codexHome(), serverOnly: Bool = false) -> CodexAdapter {
+        CodexAdapter(home: home, status: CodexLiveStatus.desktop(home: home),
+                     server: CodexAppServer(home: home), serverOnly: serverOnly)
     }
 
-    init(home: URL, jump: CodexJump? = nil, status: CodexLiveStatus.Query? = nil, server:CodexAppServer? = nil) {
+    init(home: URL, jump: CodexJump? = nil, status: CodexLiveStatus.Query? = nil,
+         server: CodexAppServer? = nil, serverOnly: Bool = false) {
+        self.serverOnly = serverOnly
         self.server = server
         self.home = home
         liveStatus = CodexLiveStatus(query:status)
@@ -136,7 +171,7 @@ final class CodexAdapter: AgentStream {
 
     func watchAnswers(in snapshot: MultiAgentSnapshot, on queue: DispatchQueue, refresh: @escaping () -> Void) {
         var watching = Set<URL>()
-        if snapshot.statuses.contains(where: { $0.provider == .codex && $0.issue == nil }) {
+        if snapshot.statuses.contains(where: { $0.provider == .codex && !$0.failed }) {
             for item in snapshot.sessions where item.provider == .codex && item.client == .desktop && item.phase == .question {
                 guard let question = item.asyncQuestion, let key = item.turnID,
                       let page = indexed[item.id], page.turn.id == key, let reader = readers[page.path] else { continue }
@@ -150,30 +185,35 @@ final class CodexAdapter: AgentStream {
     private func records() throws -> [CodexRecord] {
         serverIDs.removeAll()
         usingServer=false
-        guard let server else { return try catalog.load(managers:projectManagers) }
+        guard let server else {
+            if serverOnly { return [] }
+            return try catalog.load(managers:projectManagers)
+        }
         var rows:[CodexRecord]
         do { rows=try server.list(managers:projectManagers) }
         catch {
+            guard !serverOnly else { throw error }
             snapshotIssue = .partial
             return try catalog.load(managers:projectManagers)
         }
         usingServer=true
         serverIDs=server.visible
         hiddenManaged=Set(projectManagers.keys).subtracting(serverIDs)
-        if Date() >= nextImportCheck, SQLitePolicy.allowed {
-            unownedImports=(try? catalog.load(managers:projectManagers,legacyOnly:true,excluding:serverIDs)) ?? []
-            nextImportCheck=Date().addingTimeInterval(15)
+        if serverOnly { return rows }
+        if Date() >= nextImportCheck {
+            do {
+                unownedImports = try catalog.load(managers: projectManagers, legacyOnly: true, excluding: server.listed)
+                nextImportCheck = Date().addingTimeInterval(15)
+            } catch {
+                unownedImports.removeAll()
+                snapshotIssue = .partial
+            }
         }
-        if !SQLitePolicy.allowed {
-            snapshotIssue = .partial
-            unownedImports.removeAll()
-            nextImportCheck = .distantPast
-        }
-        for legacy in unownedImports where !serverIDs.contains(legacy.id) {
+        for legacy in unownedImports where !server.listed.contains(legacy.id) {
             rows.append(legacy)
             hiddenManaged.remove(legacy.id.lowercased())
         }
-        if SQLitePolicy.allowed && (server.partial || rows.contains(where:{$0.apiRead == .unknown})) {
+        if server.partial || rows.contains(where:{$0.apiRead == .unknown}) {
             // Keep API results usable if a secondary store is missing or blocked.
             if let extra=try? catalog.load(managers:projectManagers) {
                 let supplemental=Dictionary(extra.map{($0.id,$0)},uniquingKeysWith:{a,_ in a})
@@ -184,9 +224,9 @@ final class CodexAdapter: AgentStream {
                     }
                 }
                 if server.partial {
-                    let known=Set(rows.map(\.id))
+                    let known=server.listed.union(rows.map(\.id))
                     rows += extra.filter{!known.contains($0.id)}
-                    hiddenManaged=catalog.excludedIDs
+                    hiddenManaged=catalog.excludedIDs.subtracting(serverIDs)
                 }
             } else {snapshotIssue = .partial}
         }
@@ -226,45 +266,73 @@ final class CodexAdapter: AgentStream {
         var keep = [URL: CodexRollout]()
         var seen = Set<String>()
         let now = Date()
-        func latest(_ record: CodexRecord) throws -> CodexTurn? {
+        // Keep provenance attached to the selected value. A second read in
+        // the same poll can be less complete than the first one.
+        enum TurnOrigin { case server, serverHeader, local }
+        typealias TurnRead = (turn: CodexTurn, origin: TurnOrigin)
+        func localPage(_ id: String) throws -> CodexTurn? {
+            if !triedHistory {
+                triedHistory = true
+                history = try? CodexHistory(home: home)
+            }
+            return try history?.latest(id)
+        }
+        func latest(_ record: CodexRecord, rechecking: TurnRead? = nil) -> TurnRead? {
+            if let server,serverIDs.contains(record.id) {
+                if let prior = indexed[record.id], prior.confirmedByServer,
+                   prior.path == record.rollout, prior.updated == record.updated, prior.turn.phase.isTerminal,
+                   !server.active.contains(record.id), prior.revision == record.revision,
+                   now.timeIntervalSince(record.updated) > 2 {
+                    serverTurns += 1
+                    return (prior.turn, .server)
+                }
+                if let result = try? server.latestPage(record.id) {
+                    serverTurns += 1
+                    if result.complete { return (result.turn, .server) }
+                    snapshotIssue = .partial
+                    var header = result.turn
+                    // During the same scan preserve a complete first read
+                    // before considering SQLite. Never promote running text
+                    // to the final answer on a transition to a terminal phase.
+                    if let first = rechecking, first.origin == .server {
+                        header = header.fillingDisplay(from: first.turn, fullServerPage: true)
+                    }
+                    if !serverOnly, header.message.isEmpty || header.prompt == nil {
+                        fallbackTurns += 1
+                        if let local = try? localPage(record.id) {
+                            header = header.fillingDisplay(from: local)
+                        }
+                    }
+                    return (header, .serverHeader)
+                }
+                // Once the first read has identified this turn, a failed
+                // recheck cannot replace it with an older local turn or
+                // establish that a newly observed wait still belongs to it.
+                if let rechecking, rechecking.origin != .local {
+                    snapshotIssue = .partial
+                    return nil
+                }
+            }
+            guard !serverOnly else { return nil }
+            return localTurn(record).map { ($0, .local) }
+        }
+        func localTurn(_ record: CodexRecord) -> CodexTurn? {
             if recovering {
                 guard let prior = indexed[record.id], prior.path == record.rollout else { return nil }
-                if prior.turn.phase.isTerminal {
-                    return prior.updated == record.updated ? prior.turn : nil
-                }
                 guard let reader = readers[record.rollout] else { return nil }
                 let event = reader.read(record.rollout)
                 guard let id = prior.turn.id, event.id == id, event.phase != .unknown else { return nil }
-                return prior.turn.merging(event, now: now)
+                return event
             }
-            if let server,serverIDs.contains(record.id) {
-                if let prior=indexed[record.id], prior.path == record.rollout, prior.updated==record.updated, prior.turn.phase.isTerminal,
-                   !server.active.contains(record.id), revisions[record.id]==record.revision,
-                   now.timeIntervalSince(record.updated)>2 {
-                    serverTurns+=1
-                    return prior.turn
-                }
-                if let result=try? server.latest(record.id) {
-                    serverTurns+=1
-                    return result
-                }
-            }
-            fallbackTurns+=1
-            if !triedHistory {
-                triedHistory=true
-                history=try? CodexHistory(home:home)
-            }
-            var turn:CodexTurn?
-            do {turn=try history?.latest(record.id)}
+            fallbackTurns += 1
+            var turn: CodexTurn?
+            do { turn = try localPage(record.id) }
             catch {
-                guard usingServer else {throw error}
+                // A damaged turn must not discard the valid turns already read.
                 snapshotIssue = .partial
                 return nil
             }
-            if usingServer, history == nil {
-                snapshotIssue = .partial
-                guard SQLitePolicy.allowed else { return nil }
-            }
+            if usingServer, history == nil { snapshotIssue = .partial }
             if turn?.phase == .unknown { snapshotIssue = .partial }
             // Active turns can have pending requests or a newly started turn not yet flushed into the history index.
             // A completed turn can remain ahead of the paginated store well
@@ -299,19 +367,21 @@ final class CodexAdapter: AgentStream {
             }
             return turn
         }
-        var items = [(CodexRecord,CodexTurn)]()
+        var items = [(CodexRecord,TurnRead)]()
         var targets = CodexLiveStatus.Targets()
         for record in records where seen.insert(record.id).inserted {
-            guard let turn = try latest(record) else {
+            guard let sample = latest(record) else {
                 // A read failure on one thread must not hide the remaining API
                 // results or turn an old wait into a completed task.
                 if serverIDs.contains(record.id) {
                     snapshotIssue = .partial
-                    items.append((record,CodexTurn(id:nil,phase:.unknown,message:"",started:nil,updated:record.updated)))
+                    let missing = CodexTurn(id:nil,phase:.unknown,message:"",started:nil,updated:record.updated)
+                    items.append((record,(missing, .local)))
                 }
                 continue
             }
-            items.append((record,turn))
+            items.append((record,sample))
+            let turn = sample.turn
             if record.nativeDesktop, UUID(uuidString:record.id) != nil, turn.phase.isActive,
                let id = turn.id, !id.isEmpty { targets[record.id] = id }
         }
@@ -319,11 +389,11 @@ final class CodexAdapter: AgentStream {
             throw SourceIssue.unavailable
         }
         var states = liveStatus.poll(targets)
-        let recheck = Set(items.compactMap { record, turn -> String? in
+        let recheck = Set(items.compactMap { record, sample -> String? in
             // Async questions have no blocking flag. A desktop reply can land
             // during thread/list even when both observations say "running".
-            guard let phase = states[record.id], phase.isWaiting || turn.phase.isWaiting ||
-                    turn.asyncQuestions.pending(at:now) != nil else { return nil }
+            guard let phase = states[record.id], phase.isWaiting || sample.turn.phase.isWaiting ||
+                    sample.turn.asyncQuestions.pending(at:now) != nil else { return nil }
             return record.id
         })
         if !recheck.subtracting(serverIDs).isEmpty && history != nil {
@@ -335,15 +405,17 @@ final class CodexAdapter: AgentStream {
         var sessions = [StreamedSession]()
         var nextIndex = [String: IndexedTurn]()
         lazy var inputQueue = ReadOnlySQLiteConnection(url:catalog.inputQueueURL ?? home.appendingPathComponent("queue_1.sqlite"),busyTimeoutMs:15)
-        for (record, initial) in items {
+        for (record, sample) in items {
+            let initial = sample.turn
             var observation = states[record.id]
             // Some thread/list versions have no turn ID. Do not attach a wait
             // to a new turn or a completion that arrived during this query.
-            var turn = initial
+            var selected = sample
             if observation != nil && recheck.contains(record.id) {
-                if let fresh = try? latest(record) { turn = fresh }
+                if let fresh = latest(record, rechecking: sample) { selected = fresh }
                 else { observation = nil }
             }
+            var turn = selected.turn
             let live = turn.phase.isActive && initial.id == turn.id ? observation : nil
             // A rotated rollout can lose its only copy of an answer before
             // the paginated store catches up. Never resurrect the old alert.
@@ -355,7 +427,10 @@ final class CodexAdapter: AgentStream {
                     turn.asyncQuestions.mergeAnswers(prior.turn.asyncQuestions)
                 }
             }
-            if history != nil || serverIDs.contains(record.id) { nextIndex[record.id] = (record.rollout, record.updated, turn) }
+            if history != nil || serverIDs.contains(record.id) {
+                nextIndex[record.id] = IndexedTurn(path: record.rollout, updated: record.updated, turn: turn,
+                    revision: record.revision, confirmedByServer: selected.origin == .server)
+            }
             let update = max(record.updated,turn.updated ?? .distantPast)
             var since = turn.requestedAt ?? turn.updated
             var phase = turn.phase.verifiedWait(since:since,now:now)
@@ -367,7 +442,7 @@ final class CodexAdapter: AgentStream {
                 if let server,serverIDs.contains(record.id),
                    let checked=try? server.queued(turn.asyncQuestions,thread:record.id,now:now) {
                     question=checked.pending(at:now)
-                } else {
+                } else if !serverOnly {
                     question = turn.asyncQuestions.pending(at:now,desktopThread:record.id,queue:inputQueue)
                 }
             } else {
@@ -389,8 +464,6 @@ final class CodexAdapter: AgentStream {
             sessions.append(StreamedSession(session, replies: turn.replies))
         }
         if !recovering {
-            revisions.removeAll(keepingCapacity:true)
-            for record in records { revisions[record.id]=record.revision }
             indexed = nextIndex
             readers = keep
         }
@@ -432,7 +505,7 @@ extension CodexAdapter: HistoryReading {
                 }
             }
         }
-        guard !missing.isEmpty,!batch.cancelled() else{return}
+        guard !serverOnly, !missing.isEmpty, !batch.cancelled() else{return}
         var remaining=Set(missing.map(\.id))
         let fallback=HistoryBatch(sessions:batch.sessions,cancelled:batch.cancelled) { id,doc in
             if !self.serverIDs.contains(id) || (!doc.partial && !doc.turns.isEmpty) {

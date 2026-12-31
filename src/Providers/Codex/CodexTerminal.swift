@@ -5,6 +5,10 @@ enum JumpIssue: Error, Equatable {
     case invalidID, stale, missingDesktop, desktopRejected, notRunning, unverified, ambiguous
     case disconnected, unsupported, permission, timeout, missingPane, focusMismatch, unavailable, superseded
 
+    case sourceUnavailable
+
+    var silent: Bool { self == .sourceUnavailable || self == .superseded }
+
     var message: String {
         switch self {
         case .invalidID: return "Codex 会话编号无效"
@@ -21,6 +25,7 @@ enum JumpIssue: Error, Equatable {
         case .missingPane: return "原标签页或分屏已关闭或变更"
         case .focusMismatch: return "未能确认焦点已返回原分屏"
         case .unavailable: return "暂时无法打开会话，请刷新后重试"
+        case .sourceUnavailable: return ""
         case .superseded: return "已切换到新的跳转请求"
         }
     }

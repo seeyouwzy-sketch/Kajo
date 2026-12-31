@@ -9,15 +9,20 @@ extension MultiAgentAdapter {
         if let legacy, snapshot.sessions.contains(where: { $0.provider == .codex && $0.registeredProject == nil }) {
             input.codex=legacy()
         }
-        guard let excluded = codex?.excludedIDs, !excluded.isEmpty else { return (snapshot, input) }
-        // Filter a copy per poll. The manager index is shared across polls and
-        // must still be complete after a switch back to the previous account.
-        var projects = input
+        return (snapshot, input.excludingCodex(codex?.excludedIDs ?? []))
+    }
+}
+
+extension ProjectLinks {
+    // Filter a copy. A later account switch may legitimately restore a binding.
+    func excludingCodex(_ excluded: Set<String>) -> Self {
+        guard !excluded.isEmpty else { return self }
+        var projects = self
         projects.codex.exclude(excluded)
         projects.managed.removeAll { item in
             item.agent == AgentProvider.codex.rawValue && item.nativeID.map(excluded.contains) == true
         }
-        return (snapshot, projects)
+        return projects
     }
 }
 

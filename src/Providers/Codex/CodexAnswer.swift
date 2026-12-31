@@ -69,23 +69,25 @@ struct CodexAnswer {
 
     // Enforce the same current-account and native-desktop boundary as the rail
     // again, after the server checks. An old card is not proof of a live wait.
-    func current(in home: URL) throws -> Bool {
+    func current(in home: URL, request: CodexAppServer.Request? = nil) throws -> Bool {
         let key = target.key
-        let server=CodexAppServer(home:home)
+        let server=CodexAppServer(home:home,request:request)
         defer {server.finish()}
         do {
             guard let row=try server.current(key.thread),
                   ["codex desktop","codex_work_desktop"].contains((row["originator"] as? String ?? "").lowercased()),
                   row["source"] as? String=="vscode", !(row["parentThreadId"] is String),
                   !(row["attachedToThreadId"] is String),
-                  ["","user","agent_created_thread"].contains(row["threadSource"] as? String ?? ""),
+                  CodexSessionAdmission.userCreated(row["threadSource"] as? String),
                   let status=row["status"] as? [String:Any],status["type"] as? String=="active",
                   (status["activeFlags"] as? [String])?.isEmpty==true else {return false}
-            let turn=try server.latest(key.thread)
-            return turn.id==key.turn && turn.phase == .running && turn.asyncQuestions.isOpen(target.form,at:Date())
+            let page = try server.latestPage(key.thread)
+            // A partial page is useful for display but cannot prove the form
+            // is still open. Do not let a stale local form undo this decision.
+            return page.complete && page.turn.id == key.turn && page.turn.phase == .running
+                && page.turn.asyncQuestions.isOpen(target.form, at: Date())
         } catch {
             // Preserve the previous local preflight for unsupported read methods.
-            guard SQLitePolicy.allowed else { throw SourceIssue.unavailable }
         }
         let catalog = CodexCatalog(home:home)
         guard let record = try catalog.load().first(where: { $0.id == key.thread && $0.nativeDesktop }),

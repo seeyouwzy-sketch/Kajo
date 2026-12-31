@@ -41,20 +41,19 @@ final class CodexCatalog {
     defer { connection.close() }
     let handle=connection.handle
     try SQLitePolicy.verify(handle,.catalog,db)
-    let tables=try tableNames(handle)
-    guard tables.contains("threads") else { throw SourceIssue.incompatible }
-    let threadCols=try columns(handle,"threads")
-    guard threadCols.contains("id"), threadCols.contains("rollout_path"),
-          !threadCols.isDisjoint(with:["source","originator"]) else { throw SourceIssue.incompatible }
-    let receipts:[String:Receipt]
-    if !legacyOnly, tables.contains("thread_read_receipts") { receipts=try readReceipts(handle,columns:columns(handle,"thread_read_receipts")) }
-    else { receipts=[:] }
-    let wanted=["id","creator_user_id","creator_account_id","attached_thread_parent_id","project_id","first_user_message","rollout_path","updated_at_ms","updated_at","updatedAt","created_at","title","name","cwd","source","thread_source","originator","archived_at","archived","is_archived","parent_thread_id","parent_id","is_subagent","is_sub_agent","thread_kind","kind"].filter(threadCols.contains)
+    let threadCols = SQLitePolicy.columns(handle, "threads")
+    // A missing or incompatible receipt is unknown, never proof of a view.
+    let receipts: [String: Receipt]
+    if !legacyOnly, SQLitePolicy.hasTable(handle, "thread_read_receipts") {
+      let fields = SQLitePolicy.columns(handle, "thread_read_receipts")
+      receipts = (try? readReceipts(handle, columns: fields)) ?? [:]
+    } else { receipts = [:] }
+    let wanted=["id","creator_user_id","creator_account_id","attached_thread_parent_id","project_id","first_user_message","rollout_path","updated_at_ms","updated_at","updatedAt","created_at","title","name","cwd","source","thread_source","ephemeral","is_ephemeral","originator","archived_at","archived","is_archived","parent_thread_id","parent_id","is_subagent","is_sub_agent","thread_kind","kind"].filter { threadCols.contains($0.lowercased()) }
     let selectCols=wanted.map {
       $0 == "first_user_message" ? "substr(first_user_message,1,4096) AS first_user_message" : "\"\($0)\""
     }.joined(separator:",")
     // Fork history alone does not make an independent thread a delegated agent.
-    let parentCols=["parent_thread_id","parent_id"].filter(threadCols.contains)
+    let parentCols=["parent_thread_id","parent_id"].filter { threadCols.contains($0.lowercased()) }
     var filters=parentCols.map { "\"\($0)\" IS NULL" }
     if threadCols.contains("archived") {filters.append("coalesce(archived,0)=0")}
     if threadCols.contains("source") {filters.append("coalesce(source,'') NOT LIKE '%subagent%'")}
@@ -84,11 +83,15 @@ final class CodexCatalog {
       guard let id=row["id"]?.string, !id.isEmpty, !excluding.contains(id) else { continue }
       if isArchived(row) || isChild(row) { continue }
       let source=lower(row["source"]?.string ?? "")
-      let threadSource=lower(row["thread_source"]?.string ?? "")
+      guard CodexSessionAdmission.userCreated(row["thread_source"]?.string),
+            !["ephemeral","is_ephemeral"].contains(where: { key in
+              guard let flag = row[key] else { return false }
+              return (flag.number ?? 0) != 0 || !["","false","0"].contains(lower(flag.string ?? ""))
+            }) else { continue }
       let rowOriginator=row["originator"]?.string
       var originator=lower((rowOriginator?.isEmpty == false ? rowOriginator : nil) ?? "")
       let sourceKind=sourceKind(source)
-      if sourceKind.contains("subagent") || sourceKind.contains("sub_agent") || threadSource.contains("subagent") || threadSource.contains("sub_agent") { continue }
+      if sourceKind.contains("subagent") || sourceKind.contains("sub_agent") { continue }
       let needsMetadata=originator.isEmpty && (sourceKind=="vscode" || sourceKind.isEmpty)
       func clientForOrigin() -> AgentClient? {
         if (originator == "kettu" || originator == "orca"),
@@ -98,7 +101,11 @@ final class CodexCatalog {
       if !needsMetadata, clientForOrigin()==nil { continue }
       guard let rolloutText=row["rollout_path"]?.string, !rolloutText.isEmpty else { continue }
       let rollout=URL(fileURLWithPath:rolloutText.hasPrefix("/") ? rolloutText : home.appendingPathComponent(rolloutText).path)
-      let safeRollout=rollout.standardizedFileURL.resolvingSymlinksInPath()
+      // Resolve relative references against the same canonical root used
+      // above. macOS folds /private/var into /var only for existing paths;
+      // a yet-to-be-created log must not invalidate a verified catalog row.
+      let candidate = rolloutText.hasPrefix("/") ? rollout : safeHome.appendingPathComponent(rolloutText)
+      let safeRollout = candidate.standardizedFileURL.resolvingSymlinksInPath()
       guard safeRollout.path.hasPrefix(safeSessions.path.hasSuffix("/") ? safeSessions.path : safeSessions.path+"/") else { continue }
       let first=needsMetadata ? (metadata[safeRollout] ?? readFirstMetadata(safeRollout)) : nil
       if let first { metadata[safeRollout]=first }
@@ -108,7 +115,6 @@ final class CodexCatalog {
       let desktop = client == .desktop && ["codex desktop","codex_work_desktop"].contains(originator)
         && (sourceKind.isEmpty || sourceKind == "vscode")
         && valueString(row["attached_thread_parent_id"])?.isEmpty != false
-        && ["","user","agent_created_thread"].contains(threadSource)
       if desktop, let indexed {
         scope.observe(row, at:indexed)
       }
@@ -117,6 +123,7 @@ final class CodexCatalog {
       let name=CardContent.sessionTitle(row["name"]?.string)
       let title=name ?? CardContent.sessionTitle(row["title"]?.string) ?? CardContent.sessionTitle(first?.title)
         ?? CardContent.firstRequest(row["first_user_message"]?.string) ?? ""
+      if CodexSessionAdmission.internalHeading(title, row["title"]?.string, row["first_user_message"]?.string) { continue }
       let projectID=valueString(row["project_id"])
       result.append(CodexRecord(id:id,client:client,title:title,cwd:row["cwd"]?.string ?? first?.cwd ?? "",rollout:rollout,updated:updated,firstUnread:receipt?.firstUnread,lastPublished:receipt?.lastPublished,nativeDesktop:desktop,projectID:projectID))
     }
@@ -175,12 +182,6 @@ private struct DesktopScope {
   }
 }
 
-private func tableNames(_ db:OpaquePointer) throws -> Set<String> {
-  Set(try query(db,"SELECT name FROM sqlite_master WHERE type='table'").compactMap{$0["name"]?.string})
-}
-private func columns(_ db:OpaquePointer,_ table:String) throws -> Set<String> {
-  Set(try query(db,"PRAGMA table_info(\"\(table)\")").compactMap{$0["name"]?.string})
-}
 private func query(_ db:OpaquePointer,_ sql:String) throws -> [DBRow] {
   var statement:OpaquePointer?
   guard SQLitePolicy.prepare(db,sql,-1,&statement,nil)==SQLITE_OK, let statement else { throw SourceIssue.sqlite(db) }

@@ -32,6 +32,8 @@ This repository contains the Swift core with a standard session list and an **å±
 
 Computer Use drove Kimi Code Desktop 1.9.0 with an isolated local model fixture because the account plan blocked hosted requests. In two conversations, nine turns completed, one failed and one was interrupted. One additional turn used CLI 2.12.0. Other results come from the December 30 desktop tests and December 31 intervention tests.
 
+Each agent refreshes independently. Kajo uses official events first, then fills missing fields from read-only APIs and validated local records. Fresh evidence from the same turn can reveal a pending approval. A failed lookup keeps the confirmed state and unread status intact. The next read retries automatically.
+
 ### From prompt to expanded reply
 
 | Client | Prompt | Running | Unread | Reply on card | End reached on hover |
@@ -171,5 +173,7 @@ Build the core on Apple Silicon with macOS 14+ and the Xcode Command Line Tools.
 ```zsh
 xcrun swiftc -swift-version 5 -target arm64-apple-macosx14.0 -whole-module-optimization src/**/*.swift -o KajoCore
 ```
+
+Run [`./scripts/check-priority.sh`](scripts/check-priority.sh) to test failure isolation, retries, same-turn updates and independent polling. It uses synthetic sessions and temporary SQLite databases without opening your real conversations.
 
 [MIT + NO CLAUDE 1.0](LICENSE) Â· [Agent Visor](Agent-Visor-LICENSE.txt)
