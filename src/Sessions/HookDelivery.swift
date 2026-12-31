@@ -41,12 +41,6 @@ struct HookContent: Codable {
     if let agent = body["agent_id"], !(agent is NSNull), agent as? String != "main" { return nil }
     if provider == .codex && UUID(uuidString: raw) == nil { return nil }
     if provider == .minimax && !MiniMaxAdapter.validID(raw) { return nil }
-    if provider == .kimi {
-      guard KimiAdapter.validID(raw),
-        body["session_kind"] == nil || body["session_kind"] as? String == "conversation",
-        body["origin_kind"] == nil || body["origin_kind"] as? String == "user"
-      else { return nil }
-    }
     if provider == .workbuddy, let tags = body["conversationTags"] as? [String: Any],
       ["wbQuickAsk", "wbHomeTaskPrewarm", "wbBtwParent"].contains(where: { tags[$0] != nil })
     {
@@ -76,7 +70,9 @@ struct HookContent: Codable {
     var state = pulse.phase
     var question: String?
     var answer: String?
-    if begins { question = body["prompt"] as? String }
+    if begins {
+      question = provider == .kimi ? KimiWire.words(body["prompt"]) : body["prompt"] as? String
+    }
     if event == "turn.start" {
       question = (body["prompt"] as? [String: Any])?["text"] as? String ?? question
     }
@@ -132,6 +128,13 @@ struct HookContent: Codable {
       default: state = .unknown
       }
     }
+    // Closing an idle Kimi Code session (or archiving it) is not a turn interruption.
+    if provider == .kimi {
+      if event == "SessionEnd" || (event == "UserPromptSubmit" && body["is_steer"] as? Bool == true) { return nil }
+      // StopFailure from 1.9 has no turn_id. Wake the wire reader without
+      // applying a delayed failure to a different active turn.
+      if event == "StopFailure" && turn == nil { return nil }
+    }
     if event == "SessionEnd" { state = .interrupted }
     guard begins || state != nil || answer != nil else { return nil }
     starts = begins
@@ -139,7 +142,15 @@ struct HookContent: Codable {
     let visible = CardContent.request(question)
     prompt = visible.isEmpty ? nil : visible
     let text = sanitizeVisibleText(answer ?? "")
-    reply = text.isEmpty ? nil : String(decoding: text.utf8.prefix(16384), as: UTF8.self)
+    if provider == .kimi {
+      // Keep the same end of the reply as Wire. A byte-truncated prefix can
+      // split a Chinese character and prevent the full turn from matching.
+      var tail = text.suffix(4000)
+      while tail.utf8.count > 16384 { tail = tail.dropFirst() }
+      reply = tail.isEmpty ? nil : String(tail)
+    } else {
+      reply = text.isEmpty ? nil : String(decoding: text.utf8.prefix(16384), as: UTF8.self)
+    }
     let label = provider == .kimi ? body["session_title"] : body["title"]
     title = CardContent.name(label as? String).map { String($0.prefix(160)) }
     cwd = GrokData.directory(body["cwd"])

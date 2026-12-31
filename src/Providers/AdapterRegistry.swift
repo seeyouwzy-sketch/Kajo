@@ -26,7 +26,7 @@ enum AdapterRegistry {
     static func makeAdapter(named raw: String) -> AgentAdapter? {
         let name = raw.lowercased()
         let aliases: [String:AgentProvider] = [
-            "agy":.antigravity, "minimax-code":.minimax, "trae-cn":.trae, "kimi-code":.kimi
+            "agy":.antigravity, "minimax-code":.minimax, "trae-cn":.trae, "kimi-code":.kimi, "kimi":.kimi
         ]
         let provider = aliases[name] ?? providers.first { $0.rawValue.lowercased() == name }
         return provider.map(makeAdapter(for:))

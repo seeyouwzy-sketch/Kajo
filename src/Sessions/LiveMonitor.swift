@@ -6,6 +6,10 @@ extension Row {
   var opensExactSession: Bool {
     if kettuLink != nil { return true }
     guard let live else { return false }
+    if live.provider == .kimi {
+      guard live.client == .desktop, let link = KimiAdapter.link(live.nativeID) else { return false }
+      return live.targetURL == link.absoluteString
+    }
     return live.provider == .codex || live.provider == .workbuddy
   }
   var canMarkViewed: Bool {

@@ -74,7 +74,7 @@ struct KimiWire {
         return visible
     }
 
-    private static func words(_ content: Any?) -> String {
+    static func words(_ content: Any?) -> String {
         if let text = content as? String { return visibleInput(text) }
         return (content as? [KimiObject] ?? []).compactMap { part -> String? in
             guard part["type"] == nil || part["type"] as? String == "text" else { return nil }
@@ -197,7 +197,12 @@ struct KimiWire {
             begin(id, time)
             includeHistory = !internalInput
             let metadata = origin?["clientMetadata"]
-            client = String(describing: metadata).contains("kimi_code_composer") ? .desktop : .cli
+            let fields = (metadata as? [Any]) ?? [metadata as Any]
+            client = fields.contains { entry in
+                let object = entry as? KimiObject
+                return entry as? String == "kimi_code_composer" || object?["source"] as? String == "kimi_code_composer"
+                    || object?["kimi_code_composer"] is KimiObject
+            } ? .desktop : .cli
             if !internalInput {
                 prompt(payload["input"] ?? payload["user_input"] ?? payload["userInput"])
             }
@@ -279,9 +284,11 @@ struct KimiWire {
                     // contain request IDs, headers or private provider details.
                     let text = (error["message"] as? String ?? "").lowercased()
                     if text.contains("quota") || text.contains("额度") {
-                        message = "本周期额度已用完，请在 Kimi 中查看额度。"
+                        message = "本周期额度已用完，请在 Kimi Code 中查看额度。"
                     } else if error["code"] as? String == "provider.auth_error" {
-                        message = "Kimi 服务未能授权本次请求，请在原应用查看原因。"
+                        message = "Kimi Code 未能授权本次请求，请在原应用查看原因。"
+                    } else if error["code"] as? String == "provider.api_error" {
+                        message = "模型请求失败，请在 Kimi Code 中查看原因。"
                     }
                 }
                 finish(.failed)
@@ -319,11 +326,13 @@ struct KimiWire {
             ?? CardContent.name(Self.visibleInput(state["title"] as? String ?? ""))
         let waiting = pending.last { $0.phase.verifiedWait(since: $0.at, now: now).isWaiting }
         let summary = waiting?.text ?? ""
-        return AgentSession(provider: .kimi, id: id, client: client,
+        let source = (state["clientKind"] as? String).flatMap(AgentClient.init(rawValue:)) ?? client
+        return AgentSession(provider: .kimi, id: id, client: source,
                             title: name ?? firstPrompt, cwd: state["cwd"] as? String ?? cwd ?? "",
                             turnID: turn, phase: waiting?.phase ?? (stale || !pending.isEmpty ? .unknown : phase),
                             message: summary.isEmpty ? Self.clean(message) : summary, read: .unknown,
-                            started: started, updated: waiting?.at ?? date, prompt: userPrompt,
-                            activity: activity)
+                            started: started, updated: waiting?.at ?? date,
+                            targetURL: KimiAdapter.desktopLink(id, state: state)?.absoluteString, prompt: userPrompt,
+                            activity: activity, waitingSince: waiting?.at)
     }
 }

@@ -25,7 +25,6 @@ struct KimiConnection: Equatable {
 final class KimiAdapter: AgentStream {
     private(set) var snapshotIssue: SourceIssue?
     let provider: AgentProvider = .kimi
-    static let desktopBundles = ["com.moonshot.kimichat", "com.kimi.code.desktop"]
     static let desktopBundle = "com.kimi.code.desktop"
     private let roots: [URL]
     private let now: () -> Date
@@ -39,21 +38,11 @@ final class KimiAdapter: AgentStream {
     }
 
     static func locations(home: URL, override: String?) -> [URL] {
-        var code = home.appendingPathComponent(".kimi-code", isDirectory: true)
-        let hasOverride = override?.hasPrefix("/") == true
-        if let override, override.hasPrefix("/") {
-            code = URL(fileURLWithPath: override, isDirectory: true)
-        }
-        var roots = [code, home.appendingPathComponent(".kimi", isDirectory: true)].map {
-            $0.appendingPathComponent("sessions", isDirectory: true)
-        }
-        if !hasOverride {
-            roots.append(home.appendingPathComponent(
-                "Library/Application Support/kimi-desktop/daimon-share/daimon/runtime/kimi-code/home/sessions",
-                isDirectory: true
-            ))
-        }
-        return roots
+        let code = override.flatMap { path -> URL? in
+            guard path.hasPrefix("/"), !path.split(separator: "/").contains("..") else { return nil }
+            return URL(fileURLWithPath: path, isDirectory: true)
+        } ?? home.appendingPathComponent(".kimi-code", isDirectory: true)
+        return [code.appendingPathComponent("sessions", isDirectory: true)]
     }
 
     init(sessionRoots: [URL], now: @escaping () -> Date = Date.init,
@@ -71,15 +60,8 @@ final class KimiAdapter: AgentStream {
         var ambiguous = Set<String>()
         for root in roots {
             guard let directory = KimiDirectory(root: root) else { continue }
-            let titles = KimiDirectory.desktopTitles(for: root)
             let projects = KimiDirectory.managedProjects(for: root)
             directory.visit { id, projectID, file, state in
-                var state = state
-                if let custom = state["custom"] as? KimiObject,
-                   let key = custom["conversationKey"] as? String, !key.isEmpty,
-                   let title = CardContent.name(titles[key] as? String) {
-                    state["title"] = title
-                }
                 let key = file.path
                 let reader = readers[key] ?? KimiReader()
                 guard var item = reader.read(file, id: id, state: state, now: date)
@@ -106,21 +88,49 @@ final class KimiAdapter: AgentStream {
         return sessions.values.sorted(by: StreamedSession.recentFirst)
     }
 
-    // Both clients share sessions. There is no verified per-session URL scheme.
+    // The desktop protocol accepts exactly one path segment, with no query or fragment.
+    static func link(_ id: String) -> URL? {
+        guard validID(id), id.utf8.count <= 128, !id.contains(".") else { return nil }
+        return URL(string: "kimi-code://sessions/\(id)")
+    }
+
+    static func desktopLink(_ id: String, state: KimiObject) -> URL? {
+        guard state["id"] as? String == id, state["clientKind"] as? String == "desktop",
+              (state["visibility"] as? [String])?.contains("desktop") == true else { return nil }
+        return link(id)
+    }
+
+    // Recheck the state file after a click. Cached, archived, CLI and hook-only
+    // rows cannot authorize a desktop jump or create a local read receipt.
+    func target(_ detail: LiveDetail) -> URL? {
+        guard detail.provider == provider, detail.client == .desktop,
+              let url = Self.link(detail.nativeID), detail.targetURL == url.absoluteString else { return nil }
+        var matches = 0
+        for root in roots {
+            KimiDirectory(root: root)?.visit(only: detail.nativeID) { id, _, _, state in
+                if Self.desktopLink(id, state: state) == url { matches += 1 }
+            }
+        }
+        return matches == 1 ? url : nil
+    }
+
     func open(_ detail: LiveDetail, completion: @escaping (Bool) -> Void) {
-        guard detail.provider == .kimi, Self.validID(detail.nativeID), detail.targetURL == nil else {
+        guard detail.provider == provider, detail.client == .desktop,
+              let url = Self.link(detail.nativeID), detail.targetURL == url.absoluteString,
+              let app = locateDesktop(Self.desktopBundle), app.isFileURL,
+              Bundle(url: app)?.bundleIdentifier == Self.desktopBundle else {
             completion(false)
             return
         }
-        for bundleID in Self.desktopBundles {
-            guard let app = locateDesktop(bundleID), app.isFileURL,
-                  Bundle(url: app)?.bundleIdentifier == bundleID else { continue }
-            NSWorkspace.shared.openApplication(at: app, configuration: .init()) { running, error in
-                DispatchQueue.main.async { completion(error == nil && running?.bundleIdentifier == bundleID) }
+        DispatchQueue.global(qos: .userInitiated).async {
+            let target = self.target(detail)
+            DispatchQueue.main.async {
+                guard target == url else { completion(false); return }
+                NSWorkspace.shared.open([url], withApplicationAt: app, configuration: .init()) { running, error in
+                    DispatchQueue.main.async { completion(error == nil && running?.bundleIdentifier == Self.desktopBundle) }
+                }
             }
-            return
         }
-        completion(false)
     }
 
     static func validID(_ id: String) -> Bool {
@@ -192,20 +202,6 @@ private final class KimiDirectory {
                         path: path + "/" + name, info: info)
     }
 
-    // Desktop task names are keyed by conversation, never by a shared folder.
-    static func desktopTitles(for sessions: URL) -> KimiObject {
-        let suffix = "/kimi-desktop/daimon-share/daimon/runtime/kimi-code/home/sessions"
-        guard sessions.path.hasSuffix(suffix) else { return [:] }
-        let desktop = URL(fileURLWithPath: String(sessions.path.dropLast(suffix.count)))
-            .appendingPathComponent("kimi-desktop/kimi-agent")
-        guard let directory = KimiDirectory(root: desktop),
-              let file = directory.file("conversation-titles.json"),
-              file.info.st_size <= 8_388_608,
-              let bytes = try? file.handle.read(upToCount: 8_388_609), bytes.count == file.info.st_size,
-              let titles = try? JSONSerialization.jsonObject(with: bytes) as? KimiObject else { return [:] }
-        return titles
-    }
-
     // Kimi Code v2 stores sessions under sessions/<projectId>/<sessionId>.
     // This key is local to this home. Never match against cwd or additionalDirs.
     static func managedProjects(for sessions: URL) -> [String: ProjectRoot] {
@@ -234,11 +230,13 @@ private final class KimiDirectory {
 
     typealias Visitor = (String, String?, KimiFile, KimiObject) -> Void
 
-    func visit(_ body: Visitor) {
+    func visit(only target: String? = nil, _ body: Visitor) {
         for name in names() {
             guard let folder = child(name) else { continue }
             if folder.isSession {
-                folder.load(name, projectID: nil, body)
+                if target == nil || target == name { folder.load(name, projectID: nil, body) }
+            } else if let target {
+                folder.child(target)?.load(target, projectID: name, body)
             } else {
                 for id in folder.names() { folder.child(id)?.load(id, projectID: name, body) }
             }
@@ -256,14 +254,14 @@ private final class KimiDirectory {
             state = object
             if state["archived"] as? Bool == true { return }
             if let archivedAt = state["archivedAt"], !(archivedAt is NSNull) { return }
-            // Kimi Work creates a separate main-agent run to name each chat.
-            // Filter before opening its wire, including for history searches.
-            if let raw = state["custom"], !(raw is NSNull) {
-                guard let custom = raw as? KimiObject else { return }
-                if custom["sessionKind"] != nil || custom["owner"] as? String == "daimon" {
-                    guard custom["sessionKind"] as? String == "conversation",
-                          custom["agentId"] == nil || custom["agentId"] as? String == "main" else { return }
-                }
+            guard state["id"] == nil || state["id"] as? String == id,
+                  state["version"] == nil || AgentLogFormat.number(state["version"]) == 2,
+                  state["parentId"] == nil || state["parentId"] is NSNull,
+                  state["parent_id"] == nil || state["parent_id"] is NSNull,
+                  state["hidden"] == nil || (AgentLogFormat.flag(state["hidden"]) && state["hidden"] as? Bool == false)
+            else { return }
+            if let visibility = state["visibility"] {
+                guard let clients = visibility as? [String], !Set(clients).isDisjoint(with: ["desktop", "cli"]) else { return }
             }
         }
         // Never descend into any sibling of agents/main, even for archived parents.
@@ -338,9 +336,7 @@ private final class KimiReader {
                       try hashPrefix(fd, count: before.size, buffer: buffer).finalize() == digest,
                       Version(fd) == before else { continue }
                 cursor = candidate
-                let isDesktopStore = file.path.contains("/kimi-desktop/")
-                var result = wire.session(id: id, state: state, modified: before.modified, now: now)
-                if isDesktopStore { result?.client = .desktop }
+                let result = wire.session(id: id, state: state, modified: before.modified, now: now)
                 replies = result?.phase == .running ? wire.replies : nil
                 stable = result.map { (before, $0) }
                 return result
@@ -455,7 +451,7 @@ extension KimiAdapter: HistoryReading {
                 wire.flushHistory()
                 let modified = Date(timeIntervalSince1970: Double(file.info.st_mtimespec.tv_sec))
                 guard let item = wire.session(id: id, state: state, modified: modified, now: clock),
-                      batch.wants(id, client: file.path.contains("/kimi-desktop/") ? .desktop : item.client),
+                      batch.wants(id, client: item.client),
                       newest[id].map({ $0.0 < item.updated }) ?? true else { return }
                 newest[id] = (item.updated, doc)
             }

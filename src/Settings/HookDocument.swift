@@ -226,7 +226,7 @@ struct HookDocument {
                 of: #"(?m)^\s*(?:\[\s*["']?hooks["']?\s*(?:\]|\.)|["']?hooks["']?\s*[=.])"#, options: .regularExpression
             ) == nil
         else {
-            throw ConfigPatchError.writeFailed("Kimi 配置结构不支持安全追加，原文件已保留")
+            throw ConfigPatchError.writeFailed("Kimi Code 配置结构不支持安全追加，原文件已保留")
         }
         return try data + tomlBlock()
     }
@@ -238,7 +238,7 @@ struct HookDocument {
         guard rest.range(of: Data(Self.start.utf8)) == nil, rest.range(of: Data(Self.end.utf8)) == nil,
             rest.range(of: Data(command.utf8)) == nil
         else {
-            throw ConfigPatchError.writeFailed("Kimi 的 Kajo 区块已被外部修改，请先核对。原文件和备份已保留")
+            throw ConfigPatchError.writeFailed("Kimi Code 的 Kajo 区块已被外部修改，请先核对。原文件和备份已保留")
         }
         return rest
     }

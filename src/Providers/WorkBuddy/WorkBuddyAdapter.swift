@@ -30,8 +30,12 @@ final class WorkBuddyAdapter: AgentAdapter {
             let updated = max(item.updated, turn.updated ?? .distantPast)
             // A crash may leave a working row behind until WorkBuddy next starts.
             let stale = item.phase == .running && now.timeIntervalSince(updated) > 900
+            var phase = stale ? AgentPhase.unknown : item.phase.verifiedWait(since: item.updated, now: now)
+            if item.pending, let at = turn.questionAt, let start = turn.started, at >= start {
+                phase = AgentPhase.question.verifiedWait(since: at, now: now)
+            }
             return AgentSession(provider: provider, id: item.id, client: .desktop,
-                title: title, cwd: item.cwd, turnID: turn.id, phase: stale ? .unknown : item.phase.verifiedWait(since: item.updated, now: now),
+                title: title, cwd: item.cwd, turnID: turn.id, phase: phase,
                 message: turn.message, read: item.read, started: turn.started, updated: updated,
                 targetURL: item.link.absoluteString, prompt: turn.prompt,
                 progress: turn.tool?.progress(at: now))
@@ -62,6 +66,7 @@ final class WorkBuddyAdapter: AgentAdapter {
         let link: URL
         let title: String?
         let cwd: String
+        let pending: Bool
         let phase: AgentPhase
         let read: ReadState
         let updated: Date
@@ -124,7 +129,7 @@ final class WorkBuddyAdapter: AgentAdapter {
             let updated = Self.timestamp(sqlite3_column_double(statement, 6)) ?? .distantPast
             records.append(Entry(id: id, link: link, title: title,
                 cwd: cwd.hasPrefix("/") && !cwd.contains("\0") ? cwd : "",
-                phase: Self.phase(text(4)), read: receipt == "1" ? .unread : receipt == "0" ? .read : .unknown,
+                pending: text(4)?.lowercased() == "pending", phase: Self.phase(text(4)), read: receipt == "1" ? .unread : receipt == "0" ? .read : .unknown,
                 updated: updated))
         }
         guard result == SQLITE_DONE else { throw SourceIssue.sqlite(connection.handle) }

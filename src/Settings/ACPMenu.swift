@@ -52,10 +52,11 @@ final class ACPMenu: NSObject {
             controls.append(item)
         }
         if let data = try? Data(contentsOf: settings), data.count < 4096,
-            let wanted = try? JSONDecoder().decode(Set<AgentProvider>.self, from: data)
+            let saved = try? JSONDecoder().decode([String].self, from: data)
         {
-            selected = wanted
-            for provider in wanted { set(provider, active: true, save: false) }
+            // A retired provider must not discard the other saved selections.
+            selected = Set(saved.compactMap(AgentProvider.init(rawValue:)))
+            for provider in selected { set(provider, active: true, save: false) }
         }
         timer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
             guard let self else { return }

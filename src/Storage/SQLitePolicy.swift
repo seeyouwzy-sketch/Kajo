@@ -76,7 +76,7 @@ struct SQLiteLayout {
     static let antigravity = Self(
         "Antigravity", [:],
         optional: [
-            "steps": "idx step_type metadata", "trajectory_metadata_blob": "data", "parent_references": "",
+            "steps": "idx step_type metadata status", "trajectory_metadata_blob": "data", "parent_references": "",
         ])
     // Enumerate only ordinary main-schema tables. Never evaluate a view or a
     // virtual table from an external store. Table names below are code constants.

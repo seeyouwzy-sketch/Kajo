@@ -250,7 +250,7 @@ enum KajoPluginExport: String, CaseIterable {
         let panel = NSAlert()
         panel.messageText = "导出接入插件"
         panel.informativeText =
-            "仅在 Kajo 目录生成文件，导出后请按 README 在原客户端安装、审核和卸载。MiniMax 桌面扩展使用本机 stdio MCP，可能需要授权。WorkBuddy 和 Kimi 的桌面支持须由客户端确认。"
+            "仅在 Kajo 目录生成文件，导出后请按 README 在原客户端安装、审核和卸载。MiniMax 桌面扩展使用本机 stdio MCP，可能需要授权。WorkBuddy 和 Kimi Code 的桌面支持须由客户端确认。"
         let options = NSPopUpButton(frame: NSRect(x: 0, y: 0, width: 360, height: 28), pullsDown: false)
         options.addItems(withTitles: allCases.map(\.title))
         panel.accessoryView = options

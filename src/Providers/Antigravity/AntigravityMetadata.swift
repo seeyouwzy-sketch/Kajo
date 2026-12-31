@@ -115,6 +115,7 @@ struct AntigravityMetadata {
     var created: Date?
     var updated: Date?
     var turnID: String?
+    var waitingStep: Int?
 
     init?(_ url: URL, snapshots: AntigravityWAL) throws {
         guard let file = try AntigravityFile(url) else {
@@ -194,7 +195,11 @@ struct AntigravityMetadata {
             }
         }
         guard valid, has("steps") else { return valid }
-        first("SELECT metadata FROM steps ORDER BY idx DESC LIMIT 1") { stmt in
+        first("SELECT metadata,idx,step_type,status FROM steps ORDER BY idx DESC LIMIT 1") { stmt in
+            if (1...3).allSatisfy({ sqlite3_column_type(stmt, Int32($0)) == SQLITE_INTEGER }),
+               sqlite3_column_int64(stmt, 2) == 132, sqlite3_column_int64(stmt, 3) == 9 {
+                waitingStep = Int(sqlite3_column_int64(stmt, 1))
+            }
             blob(stmt).visit { key, value in if key == 1 { updated = value.date } }
         }
         first("SELECT idx FROM steps WHERE step_type=14 ORDER BY idx DESC LIMIT 1") {

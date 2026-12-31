@@ -8,7 +8,6 @@ struct AgentConnection {
     let detected: Set<ManagedConfigKind>
     var title: String {
         switch provider {
-        case .kimi: return app?.lastPathComponent == "Kimi.app" ? "Kimi" : "Kimi Code"
         case .minimax: return "MiniMax Code"
         case .grok: return detected.contains(.grokWindowHooks) ? "Grok Build" : "Grok Build CLI"
         default: return kinds[0].providerName
@@ -35,7 +34,7 @@ struct AgentDiscovery {
 
     static func binRoots(home: URL) -> [URL] {
         [
-            home.appendingPathComponent(".local/bin"), home.appendingPathComponent(".kimi/bin"),
+            home.appendingPathComponent(".local/bin"), home.appendingPathComponent(".kimi-code/bin"),
             home.appendingPathComponent(".grok/bin"), home.appendingPathComponent(".local/share/minimax-code/bin"),
             URL(fileURLWithPath: "/opt/homebrew/bin"), URL(fileURLWithPath: "/usr/local/bin"),
         ]
@@ -63,6 +62,7 @@ struct AgentDiscovery {
                     let exe = bundle.executableURL, FileManager.default.isExecutableFile(atPath: exe.path)
                 else { continue }
                 if kind == .grokWindowHooks && id != GrokWindow.bundleID { continue }
+                if kind == .kimiHooks && id != KimiAdapter.desktopBundle { continue }
                 if kind == .codexHooks && id != "com.openai.codex" { continue }
                 if let edition = kind.edition, id != edition.bundleID { continue }
                 return app

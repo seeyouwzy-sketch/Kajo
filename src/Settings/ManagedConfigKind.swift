@@ -74,7 +74,7 @@ enum ManagedConfigKind: String, Codable, CaseIterable {
         case .zcodeHooks:
             return "添加用户级事件。请在 ZCode 新开会话或执行 /reload 载入。不会自动开启已被禁用的全局 Hooks。"
         case .kimiHooks:
-            return "仅追加独立的 Kajo 区块。与 Kimi 接入插件二选一。关闭文件监听时请执行 /reload。"
+            return "仅追加独立的 Kajo 区块。与 Kimi Code 接入插件二选一。关闭文件监听时请执行 /reload。"
         }
     }
 
@@ -133,7 +133,7 @@ enum ManagedConfigKind: String, Codable, CaseIterable {
         case .grokWindowHooks: return ["Grok Build"]
         case .grokHooks: return []
         case .zcodeHooks: return ["ZCode"]
-        case .kimiHooks: return ["Kimi", "Kimi Code"]
+        case .kimiHooks: return ["Kimi Code"]
         case .workBuddyHooks: return ["WorkBuddy"]
         case .miniMaxDesktop: return ["MiniMax Code", "MCode"]
         case .miniMaxCLI: return []

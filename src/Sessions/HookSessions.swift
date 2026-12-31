@@ -233,7 +233,9 @@ struct HookSessions {
         }
       }
       let client = record.client ?? row?.client ?? (provider == .zcode ? .cli : .desktop)
-      let title = record.title ?? row?.title ?? CardContent.name(record.prompt) ?? provider.rawValue
+      // Kimi Code edits state.json on rename without sending a new hook.
+      let nativeTitle = provider == .kimi ? CardContent.name(joined?.title) : nil
+      let title = nativeTitle ?? record.title ?? row?.title ?? CardContent.name(record.prompt) ?? provider.rawValue
       let body = record.reply ?? joined?.message ?? ""
       // A Stop can be delivered a fraction of a second before the next
       // transcript scan. Keep the existing progress display for one poll.

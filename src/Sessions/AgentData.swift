@@ -7,7 +7,7 @@ enum AgentProvider: String, Codable, CaseIterable {
     case workbuddy = "WorkBuddy"
     case antigravity = "Antigravity"
     case minimax = "MiniMax"
-    case kimi = "Kimi"
+    case kimi = "Kimi Code"
     case grok = "Grok"
     case zcode = "ZCode"
 

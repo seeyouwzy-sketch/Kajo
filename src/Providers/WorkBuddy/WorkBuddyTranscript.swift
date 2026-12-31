@@ -23,6 +23,7 @@ struct WorkBuddyTranscript {
         var prompt: String?
         var message = ""
         var tool: Tool?
+        var questionAt: Date?
         var started: Date?
         var updated: Date?
     }
@@ -116,6 +117,7 @@ struct WorkBuddyTranscript {
         var offset = size
         var partial = Data()
         var readingTail = true
+        var newest = true
         while offset > lower {
             let count = Int(min(offset - lower, 65_536))
             offset -= off_t(count)
@@ -132,6 +134,19 @@ struct WorkBuddyTranscript {
             for line in data.split(separator: 10).reversed() {
                 let final=readingTail && line.endIndex==data.endIndex
                 guard let row=try AgentLogFormat.workBuddy(id).decode(Data(line),final:final) else {continue}
+                // Current desktop builds omit conversationRequestId on this call.
+                // Only the last complete record can establish an outstanding question.
+                defer { newest = false }
+                if newest, row["type"] as? String == "function_call",
+                   row["name"] as? String == "AskUserQuestion",
+                   let call = row["callId"] as? String, !call.isEmpty,
+                   let raw = row["arguments"] as? String, raw.utf8.count <= 65536,
+                   let args = try? JSONSerialization.jsonObject(with: Data(raw.utf8)) as? Object,
+                   let questions = args["questions"] as? [Object],
+                   let q = questions.first?["question"] as? String, !q.isEmpty,
+                   let ms = row["timestamp"] as? NSNumber {
+                    turn.questionAt = WorkBuddyAdapter.timestamp(ms.doubleValue)
+                }
                 if consume(row, turn: &turn, tools: &tools) { return turn }
             }
             readingTail=false

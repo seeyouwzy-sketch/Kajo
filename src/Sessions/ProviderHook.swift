@@ -131,7 +131,14 @@ enum ProviderHook {
             if let parent = body["rootConversationId"], parent as? String != session { return nil }
         }
         if name == "workbuddy", UUID(uuidString: session) == nil { return nil }
-        if name == "kimi", let agent = body["agent_id"], agent as? String != "main" { return nil }
+        if name == "kimi" {
+            guard KimiAdapter.validID(session),
+                  body["agent_id"] == nil || body["agent_id"] as? String == "main",
+                  body["session_kind"] == nil || body["session_kind"] as? String == "conversation",
+                  body["client_type"] == nil || ["kimi_code_cli", "kimi_code_desktop"].contains(body["client_type"] as? String ?? ""),
+                  body["origin_kind"] == nil || body["origin_kind"] as? String == "user"
+            else { return nil }
+        }
         if body["subagentType"] is String || body["subagent_type"] is String { return nil }
         if event.contains(".") && body["agentId"] != nil { return nil }
         if name == "trae" || name == "trae-cn" {
@@ -146,7 +153,9 @@ enum ProviderHook {
             guard let part = id(raw), turn == nil || turn == part else { return nil }
             turn = part
         }
-        let request = id(body["tool_use_id"] ?? body["toolCallId"] ?? body["request_id"]).map(HookPulse.digest)
+        let legacyRequest = body["tool_use_id"] ?? body["toolCallId"] ?? body["request_id"]
+        // Kimi Code pairs PermissionRequest/Result with id. tool_call_id identifies the tool, not its approval.
+        let request = id(name == "kimi" ? body["id"] ?? legacyRequest ?? body["tool_call_id"] : legacyRequest).map(HookPulse.digest)
         var at = now
         if let raw = body["timestamp"] {
             if let n = raw as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID() {
@@ -166,7 +175,12 @@ enum ProviderHook {
         case .grok: client = .cli
         case .minimax: client = event.contains(".") ? .desktop : .cli
         case .workbuddy: client = .desktop
-        case .kimi: client = body["client_type"] as? String == "kimi_code_cli" ? .cli : nil
+        case .kimi:
+            switch body["client_type"] as? String {
+            case "kimi_code_desktop": client = .desktop
+            case "kimi_code_cli": client = .cli
+            default: client = nil
+            }
         default: client = nil
         }
         var phase: AgentPhase?

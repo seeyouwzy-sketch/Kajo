@@ -12,6 +12,17 @@ struct AntigravityTurn {
     var visibleAt: Date?
     var requestedAt: Date?
     var excluded = false
+    // The desktop transcript may omit a tool step until the user responds.
+    // Never infer permission from an ordinary running tool or a different turn.
+    private var pendingToolStep: Int?
+    mutating func reconcileWait(stepIndex: Int?, updatedAt: Date?) {
+        guard phase == .running, let step = pendingToolStep, step == stepIndex,
+              let start = started, let time = updatedAt, time >= start.addingTimeInterval(-1),
+              let updated, time >= updated.addingTimeInterval(-1) else { return }
+        phase = .approval
+        requestedAt = time
+        self.updated = max(updated, time)
+    }
     private var tasks = [String: Bool]()
     private var privateTags = [String]()
     private var pendingTag = ""
@@ -73,6 +84,7 @@ struct AntigravityTurn {
         updated = max(updated ?? at, at)
         if started == nil { started = at }
         if let path = obj["cwd"] as? String, path.hasPrefix("/") { cwd = path }
+        pendingToolStep = nil
         if user {
             id = obj["turn_id"] as? String ?? step
             phase = .running
@@ -126,6 +138,12 @@ struct AntigravityTurn {
             phase = interaction
             requestedAt = at
         } else if kind == "PLANNER_RESPONSE" {
+            if status == "DONE", calls.count == 1, let call = calls.first as? Object,
+               let name = call["name"] as? String, ["run_command", "write_file", "edit_file"].contains(name),
+               let index = obj["step_index"] as? Int,
+               index >= 0, index < Int.max {
+                pendingToolStep = index + 1
+            }
             if calls.contains(where: Self.questionCall) {
                 phase = .question
                 requestedAt = at

@@ -26,9 +26,11 @@ This repository contains the Swift core with a standard session list and an **�
 
 ## Desktop capability tests
 
-December 30, 2026 · macOS · 8 real clients. **All 8 showed the prompt, a green running state and a blue unread card with text. The reader reached the end of all 8 test replies.** Exact navigation worked in **2/8**, and reading in the original app cleared the notification in **4/8**. Kimi Work was tested. Kimi Chat is currently unsupported.
+**December 31, 2026 · macOS**　Codex, WorkBuddy and **Kimi Code** opened the intended conversation. Four clients confirmed native read sync. Kimi Code desktop and CLI replace the previous Kimi client integration.
 
-Source priority is **① official hooks or plugin events → ② public read-only APIs → ③ validated local databases or logs**. Combined numbers identify complementary inputs. “① saved” means Kajo stored and replayed official events. App activation and manual acknowledgements are local actions.
+① Official hooks or plugin events　② Public read-only APIs　③ Validated local databases, indexes or logs. Combined numbers indicate complementary inputs. “① saved” means Kajo stored and replayed official events.
+
+Computer Use drove Kimi Code Desktop 1.9.0 with an isolated local model fixture because the account plan blocked hosted requests. In two conversations, nine turns completed, one failed and one was interrupted. One additional turn used CLI 2.12.0. Other results come from the December 30 desktop tests and December 31 intervention tests.
 
 ### From prompt to expanded reply
 
@@ -41,13 +43,11 @@ Source priority is **① official hooks or plugin events → ② public read-onl
 | TRAE CN | ① saved | ① saved | ① saved | 398 chars ① saved | ✓ ① saved |
 | WorkBuddy | ① | ① | ①＋③ | 423 chars ① | ✓ ①＋③ |
 | ZCode | ① | ① | ①＋③ | 348 chars ①＋③ | ✓ ①＋③ |
-| Kimi Work | ③ | ③ | ③ | 346 chars ③ | ✓ ③ |
+| Kimi Code | ①＋③ | ①＋③ | ①＋③ | 4,000 chars ①＋③ | 6,684 chars ①＋③ |
 
-Each client ran a separate conversation. The card column counts characters in the received reply. The desktop reader simulated hover and scrolling and checked the end marker of an 18-line reply. Each client showed at least one blue card with text. Replies already read in the foreground may skip the alert.
+Kimi Code keeps the final 4,000 characters on the card. Expanding the same turn recovered all 6,684 characters, including the end marker. In both long replies the client wrote the text about 1 ms before completion. Running status was visible. Token-by-token delivery remains unverified.
 
 ### Navigation and read sync
-
-**Clears on click** means Kajo returns to the exact conversation and clears its alert. **Clears after reading in the client** means opening the reply directly in the original app removes the blue alert without a click in Kajo.
 
 | Client | Where a click lands | Clears on click | Clears after reading in the client |
 | --- | --- | --- | --- |
@@ -58,13 +58,71 @@ Each client ran a separate conversation. The card column counts characters in th
 | TRAE CN | App only | No | No view event |
 | WorkBuddy | **Exact chat**, task link verified via ③ | Yes | Yes ③ |
 | ZCode | ③ Workspace prompt, not approved | No | Yes ③ |
-| Kimi Work | App only, task not selected | No | No, completion alone does not confirm a view |
+| Kimi Code | **Exact chat**, official link checked against ③ | Yes | No verified per-turn receipt |
 
-Codex and WorkBuddy cleared blue cards on exact navigation in the first run. In the retest, reading in the client cleared the alert first, then navigation was checked from another page. App activation, workspace prompts, cancellations and failed jumps leave unread status intact. You can mark the current reply read locally without changing the original app. Hovering and scrolling keep it unread.
+Click results count exact conversation links. The public core also supports manual local acknowledgement. Opening an app or workspace alone creates no exact-session receipt. New replies can alert again. Kajo leaves the original read state untouched.
 
-### Waiting and failures · isolated replay
+### Approvals, questions and recovery
 
-Green means running, blue means an unread reply, yellow means approval or an answer is needed, and red means failure. These tests replayed events or states. No real task was deliberately failed or approved.
+| Client | Command approval | File approval | Blocking question | Async question | Recovery | After rejection |
+|---|---|---|---|---|---|---|
+| Codex | No prompt | No prompt | Untested | Yes ② or ③ | Completion only | Untested |
+| Antigravity | Yes ③ | Yes ③ | Yes ③ | Unverified | Running, then done ③ | Yes ③ |
+| Grok Build | No prompt | No prompt | Undetected ③ | Unverified | Unknown | Untested |
+| MiniMax Code | No prompt | **Missed ③** | Yes ③ | Pending only | Yes ③ | Unverified |
+| TRAE CN | No prompt | No prompt | Yes ① saved | Unverified | Yes ① saved | Untested |
+| TRAE Global | Untested | Untested | Untested | Untested | Untested | Untested |
+| WorkBuddy | No prompt | No prompt | Yes ③ | Unverified | Yes ③ | Untested |
+| ZCode | **Missed ③** | **Missed ③** | Yes ③ | Unverified | Missed next approval | Yes ③ |
+| **Kimi Code** | **Yes ①＋③** | **Yes ①＋③** | **Yes ③** | Unverified | **Running, then done ①＋③** | **Yes ①＋③** |
+
+“No prompt” means the original client did not ask. “Missed” means the client was waiting and the tested source failed to identify it. Handle approvals in the original app.
+
+<details>
+<summary><strong>Kimi Code · Sources by scenario</strong></summary>
+
+| Scenario | Source | Result |
+|---|---|---|
+| Cold start | ③ | Only the Code sessions root, overridden by an absolute KIMI_CODE_HOME. Deduplicate main sessions and distinguish desktop from CLI |
+| Rename, project, archive | ③ | State titles take priority over older Stop titles. Check explicit managed projects. Archiving invalidates the row, search result and link |
+| Prompt and running | ①＋③ | 11 submissions and 11 turn starts. Match turn IDs. Queuing alone does not begin a new turn |
+| In-progress text | ③ | Each long reply arrived in one text event after about 16 seconds |
+| Tools and approvals | ①＋③ | Pair permission requests and results by approval ID. Both command and file prompts returned to running and completed |
+| Rejection | ①＋③ | The test command was rejected. Its file was absent. The turn continued and completed |
+| Blocking question | ③, then ① | One answered and one dismissed. Both resumed and completed |
+| Async question | Unverified | Minimizing the question left the same turn waiting for about two minutes |
+| Completion and unread | ①＋③, local | Nine successful stops. A new reply after acknowledgement triggered a new alert |
+| Failure and interruption | ①＋③ | A controlled HTTP 400 produced a failed turn. Manual cancellation kept partial text without a failure alert |
+| Reading and search | ①＋③ | Verified the final marker after full expansion, and found earlier and latest replies |
+| Navigation | ③ and official link | Recheck session visibility and identity before opening the desktop URL. Verified exact session IDs after switching conversations |
+| ACP and KAP | ② limited | ACP initialization succeeded, but listing failed under the read-only sandbox. KAP requires authentication and is unused |
+
+[Hooks](https://www.kimi.com/code/docs/en/kimi-code-cli/customization/hooks.html) · [ACP visibility](https://moonshotai.github.io/kimi-code/en/reference/kimi-acp.html) · [KAP](https://github.com/MoonshotAI/kimi-code/blob/main/packages/kap-server/docs/kap.md) · [Session links](https://github.com/MoonshotAI/kimi-code/blob/main/apps/desktop/src/main/app/deep-link.ts)
+
+</details>
+
+<details>
+<summary><strong>All agents · Desktop, CLI and data sources</strong></summary>
+
+| Client | ① Events | ② Read-only APIs | ③ Local fallback and history | Named projects |
+|---|---|---|---|---|
+| Codex desktop / CLI | Submit, permissions, tools, stop | App Server | State and history databases, input queue, turn logs | Yes |
+| Antigravity desktop / IDE / CLI | Input, tools, stop reason | ACP for CLI | SQLite steps, logs, read status | Unverified |
+| Grok Build desktop | Submit, response, stop | None integrated | Native index, transcripts, migration records | Unverified |
+| Grok Build CLI | Submit, notifications, tools, stop | ACP replay | Session updates and logs | Unverified |
+| MiniMax Code desktop | Extension events | None integrated | Tasks, questionnaires, main replies, optional receipts | Yes |
+| MiniMax CLI | Command hooks | ACP query failed | History and failures | Unverified |
+| TRAE CN / Global | Submit, notifications, tools, stop | None integrated | Saved events only (① saved) | Unverified |
+| WorkBuddy | Submit, tools, stop, failures | None integrated | Task database, transcripts, receipts and links | Unverified |
+| ZCode | Submit, permissions, tools, stop | None integrated | Task index, sessions, receipts, history | Yes |
+| **Kimi Code desktop** | **11 observed event types** | **KAP unused** | **Wire, session state and project JSON** | **Yes** |
+| Kimi Code CLI | Command hooks | ACP read-only query failed | CLI main sessions in the same Code root | Explicit binding required |
+
+KETTU and Orca can also supply explicit project bindings. A working directory alone does not establish project membership.
+
+</details>
+
+### Waiting and failures
 
 | Client | Green → yellow | Green → red | Blue → yellow, same turn | Blue → red, same turn |
 | --- | --- | --- | --- | --- |
@@ -75,12 +133,12 @@ Green means running, blue means an unread reply, yellow means approval or an ans
 | TRAE CN | ✓ ① | ✓ ① saved | Stays blue ① | ✓ ① saved |
 | WorkBuddy | ✓ ① | ✓ ① | ✓ ① | ✓ ① |
 | ZCode | ✓ ① | ✓ ①＋③ | Stays blue ① | ✓ ①＋③ |
-| Kimi Work | ✓ ③ | ✓ ③ | ✓ ③ | ✓ ③ |
+| Kimi Code | ✓ ①＋③ | Failure observed ③ | ✓ ① | ✓ ① |
 
-From green, **7/8** turned yellow and **8/8** red. From blue in the same turn, **5/8** turned yellow and **7/8** red. A new turn returned to green first, then matched the first two columns per client (**7/8** yellow, **8/8** red). “Stays blue” means evidence was insufficient to revise that turn. “No input” means no verifiable event was available.
+Same-turn corrections require a matching turn. “Stays blue” indicates insufficient evidence. These are isolated replays. Kimi Code also had live checks for waiting and failure. The failed request lasted only 38 ms, so the observer saw the red state without a separate green frame.
 
 <details>
-<summary>Additional samples · expanded reply lengths and four replay-only clients</summary>
+<summary>Additional samples · expanded replies and four replay variants</summary>
 
 | Client | Snapshot → expanded reply (characters) |
 | --- | --- |
@@ -91,18 +149,18 @@ From green, **7/8** turned yellow and **8/8** red. From blue in the same turn, *
 | TRAE CN | 398 → 398 |
 | WorkBuddy | 1,715 → 1,982 |
 | ZCode | 1,835 → 1,835 |
-| Kimi Work | 1,063 → 1,063 |
+| Kimi Code | 4,000 → 6,684 |
 
-These separate samples count visible characters including line breaks. A matching end marker only confirms completeness for that sample. TRAE CN depends on saved events, with up to 32,768 characters per new reply and no separate full-text API for older fragments.
+Counts include newlines. TRAE CN retains up to 32,768 characters for new events. Older fragments have no independent full-text API.
 
 | Replay only | Green → blue | Green → yellow | Green → red | Blue → yellow, same turn | Blue → red, same turn |
 | --- | --- | --- | --- | --- | --- |
-| Kimi CLI | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Kimi Code CLI | ✓ | ✓ | ✓ | ✓ | ✓ |
 | Grok CLI | ✓ | ✓ | ✓ | ✓ | ✓ |
 | MiniMax CLI | ✓ | ✓ | No input | Stays blue | No input |
 | TRAE Global | ✓ | ✓ | No input | Stays blue | No input |
 
-These four variants are excluded from the eight live desktop clients. ✓ indicates the expected transition. After a new turn returned to green, the yellow and red outcomes matched the corresponding transitions from green.
+These four rows show isolated color replays. One additional Kimi Code CLI turn used the local model fixture.
 
 </details>
 

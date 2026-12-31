@@ -88,6 +88,7 @@ final class AntigravityAdapter: AgentAdapter {
                     next[url] = (file.stamp, turn)
                     if turn.updated != nil || turn.excluded { break }
                 }
+                if client == .desktop { turn.reconcileWait(stepIndex: db.waitingStep, updatedAt: db.updated) }
                 guard !turn.excluded, let updated = turn.updated ?? db.updated else { continue }
                 var phase = turn.phase.verifiedWait(since: turn.requestedAt, now: now)
                 if phase == .running && now.timeIntervalSince(updated) > 1800 { phase = .unknown }
