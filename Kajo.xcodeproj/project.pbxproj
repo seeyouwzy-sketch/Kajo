@@ -1,0 +1,365 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 77;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		5D65057858EB5B85BB3E4B16 /* marks in Resources */ = {isa = PBXBuildFile; fileRef = 44E4417379EFC2D4164DFEBA /* marks */; };
+		B8D207B25052BF6C43935544 /* panel.html in Resources */ = {isa = PBXBuildFile; fileRef = 3AA2035A0AC4E53AA0E06D8F /* panel.html */; };
+		CBABEA2304116581026AFA5F /* Agent-Visor-LICENSE.txt in Resources */ = {isa = PBXBuildFile; fileRef = 19077CB7D330B92FF87975C6 /* Agent-Visor-LICENSE.txt */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		19077CB7D330B92FF87975C6 /* Agent-Visor-LICENSE.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = "Agent-Visor-LICENSE.txt"; sourceTree = "<group>"; };
+		3AA2035A0AC4E53AA0E06D8F /* panel.html */ = {isa = PBXFileReference; lastKnownFileType = text.html; path = panel.html; sourceTree = "<group>"; };
+		44E4417379EFC2D4164DFEBA /* marks */ = {isa = PBXFileReference; lastKnownFileType = folder; name = marks; path = src/GlowRailLab/marks; sourceTree = SOURCE_ROOT; };
+		7BBD02BC6E44D24D4E52B02E /* Kajo.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Kajo.app; sourceTree = BUILT_PRODUCTS_DIR; };
+/* End PBXFileReference section */
+
+/* Begin PBXFileSystemSynchronizedRootGroup section */
+		6E12700FE5754817D2DF3DB1 /* src */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			name = src;
+			path = src/GlowRailLab/src;
+			sourceTree = "<group>";
+		};
+/* End PBXFileSystemSynchronizedRootGroup section */
+
+/* Begin PBXGroup section */
+		22809F25C2FE6977010C7D88 /* GlowRailLab */ = {
+			isa = PBXGroup;
+			children = (
+				19077CB7D330B92FF87975C6 /* Agent-Visor-LICENSE.txt */,
+				3AA2035A0AC4E53AA0E06D8F /* panel.html */,
+			);
+			name = GlowRailLab;
+			path = src/GlowRailLab;
+			sourceTree = "<group>";
+		};
+		66BA441417BBC78DB06636ED = {
+			isa = PBXGroup;
+			children = (
+				44E4417379EFC2D4164DFEBA /* marks */,
+				22809F25C2FE6977010C7D88 /* GlowRailLab */,
+				6E12700FE5754817D2DF3DB1 /* src */,
+				E943B0565F1DDE3FE98D2BC5 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		E943B0565F1DDE3FE98D2BC5 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				7BBD02BC6E44D24D4E52B02E /* Kajo.app */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		7B9BAC75AF74569C06078261 /* Kajo */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = BBD3ED75137062E76FA196E6 /* Build configuration list for PBXNativeTarget "Kajo" */;
+			buildPhases = (
+				F97E834CE0CA088B70BCBD13 /* Sources */,
+				16096B23602F445770E838C6 /* Resources */,
+				725550BF4EFAA258A74C9080 /* Copy Zstandard license and generate icon */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				6E12700FE5754817D2DF3DB1 /* src */,
+			);
+			name = Kajo;
+			packageProductDependencies = (
+			);
+			productName = Kajo;
+			productReference = 7BBD02BC6E44D24D4E52B02E /* Kajo.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		121A329A9019C75830A1EADB /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = YES;
+				LastUpgradeCheck = 1600;
+			};
+			buildConfigurationList = 6CF2BFF73F1942ACB254BE16 /* Build configuration list for PBXProject "Kajo" */;
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				Base,
+				en,
+			);
+			mainGroup = 66BA441417BBC78DB06636ED;
+			minimizedProjectReferenceProxies = 1;
+			preferredProjectObjectVersion = 77;
+			productRefGroup = E943B0565F1DDE3FE98D2BC5 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				7B9BAC75AF74569C06078261 /* Kajo */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		16096B23602F445770E838C6 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				CBABEA2304116581026AFA5F /* Agent-Visor-LICENSE.txt in Resources */,
+				5D65057858EB5B85BB3E4B16 /* marks in Resources */,
+				B8D207B25052BF6C43935544 /* panel.html in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXShellScriptBuildPhase section */
+		725550BF4EFAA258A74C9080 /* Copy Zstandard license and generate icon */ = {
+			isa = PBXShellScriptBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+				"$(ZSTD_PREFIX)/LICENSE",
+				"$(SRCROOT)/website/dist/icon.svg",
+			);
+			name = "Copy Zstandard license and generate icon";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/Zstandard-LICENSE.txt",
+				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/Kajo.icns",
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "set -eu\ncp \"$SCRIPT_INPUT_FILE_0\" \"$SCRIPT_OUTPUT_FILE_0\"\nicons=\"$DERIVED_FILE_DIR/Kajo.iconset\"\nmkdir -p \"$icons\"\nfor side in 16 32 128 256 512; do\n  for scale in 1 2; do\n    size=$((side * scale))\n    suffix=\"\"\n    if [ \"$scale\" = 2 ]; then suffix=\"@2x\"; fi\n    sips -s format png -z \"$size\" \"$size\" \"$SCRIPT_INPUT_FILE_1\" --out \"$icons/icon_${side}x${side}${suffix}.png\" >/dev/null\n  done\ndone\niconutil -c icns \"$icons\" -o \"$SCRIPT_OUTPUT_FILE_1\"\n";
+		};
+/* End PBXShellScriptBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		F97E834CE0CA088B70BCBD13 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+		0BB7A46F665FD49A3D813907 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ARCHS = arm64;
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGNING_ALLOWED = NO;
+				COMBINE_HIDPI_IMAGES = YES;
+				CURRENT_PROJECT_VERSION = 1;
+				ENABLE_DEBUG_DYLIB = NO;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_CFBundleIconFile = Kajo.icns;
+				INFOPLIST_KEY_LSUIElement = YES;
+				INFOPLIST_KEY_NSAppleEventsUsageDescription = "点击 Codex CLI 会话时，Kajo 需要选择原终端窗口、标签页和分屏。";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				OTHER_LDFLAGS = (
+					"$(inherited)",
+					"$(ZSTD_PREFIX)/lib/libzstd.a",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = local.sessionsidebar.glowrail23;
+				SDKROOT = macosx;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) KAJO_ZSTD";
+				SWIFT_OBJC_BRIDGING_HEADER = "$(ZSTD_PREFIX)/include/zstd.h";
+				SWIFT_VERSION = 5.0;
+				ZSTD_PREFIX = /opt/homebrew/opt/zstd;
+			};
+			name = Release;
+		};
+		223ACB4269851A4E9FFC3CBF /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				MTL_ENABLE_DEBUG_INFO = NO;
+				MTL_FAST_MATH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = macosx;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Release;
+		};
+		A46631B611E9261A6018422F /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ARCHS = arm64;
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGNING_ALLOWED = NO;
+				COMBINE_HIDPI_IMAGES = YES;
+				CURRENT_PROJECT_VERSION = 1;
+				ENABLE_DEBUG_DYLIB = NO;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_CFBundleIconFile = Kajo.icns;
+				INFOPLIST_KEY_LSUIElement = YES;
+				INFOPLIST_KEY_NSAppleEventsUsageDescription = "点击 Codex CLI 会话时，Kajo 需要选择原终端窗口、标签页和分屏。";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				OTHER_LDFLAGS = (
+					"$(inherited)",
+					"$(ZSTD_PREFIX)/lib/libzstd.a",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = local.sessionsidebar.glowrail23;
+				SDKROOT = macosx;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) KAJO_ZSTD";
+				SWIFT_OBJC_BRIDGING_HEADER = "$(ZSTD_PREFIX)/include/zstd.h";
+				SWIFT_VERSION = 5.0;
+				ZSTD_PREFIX = /opt/homebrew/opt/zstd;
+			};
+			name = Debug;
+		};
+		D30399BB34244B423C675DE4 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_DYNAMIC_NO_PIC = NO;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"$(inherited)",
+					"DEBUG=1",
+				);
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				MTL_FAST_MATH = YES;
+				ONLY_ACTIVE_ARCH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = macosx;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Debug;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		6CF2BFF73F1942ACB254BE16 /* Build configuration list for PBXProject "Kajo" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				D30399BB34244B423C675DE4 /* Debug */,
+				223ACB4269851A4E9FFC3CBF /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		BBD3ED75137062E76FA196E6 /* Build configuration list for PBXNativeTarget "Kajo" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				A46631B611E9261A6018422F /* Debug */,
+				0BB7A46F665FD49A3D813907 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = 121A329A9019C75830A1EADB /* Project object */;
+}

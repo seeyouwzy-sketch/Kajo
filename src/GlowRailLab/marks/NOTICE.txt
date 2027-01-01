@@ -1,0 +1,7 @@
+Codex, TRAE, WorkBuddy, Antigravity, MiniMax and Kimi use brand glyphs from
+Lobe Icons, @lobehub/icons-static-svg 1.107.0. https://github.com/lobehub/lobe-icons
+See LICENSE.txt. Source vectors in artwork/. Rasterized locally by rasterize.swift.
+Codex and WorkBuddy use just the foreground paths, without the launch tile.
+WorkBuddy uses the original green gradient for its foreground. Kimi's currentColor
+uses the appropriate ink for the glass appearance.
+These product marks identify simulated sources. No affiliation is implied.

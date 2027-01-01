@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Kajo · 多 Agent 侧栏</title>
+<link rel="icon" href="../icon.svg">
+<link rel="stylesheet" href="style.css">
+<script defer src="experience.js"></script>
+</head>
+<body>
+<svg xmlns="http://www.w3.org/2000/svg" aria-hidden="true" class="icons">
+ <symbol id="left" viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></symbol>
+ <symbol id="right" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></symbol>
+ <symbol id="clock" viewBox="0 0 24 24"><path d="M3 11a9 9 0 1 1 2 7M1 9l2 3 3-2m6-3v5l3 3"/></symbol>
+ <symbol id="panel" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="3"/><path d="M15 4v16m3-12h1m-1 4h1"/></symbol>
+ <symbol id="sliders" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="7" rx="3.5"/><rect x="2" y="14" width="20" height="7" rx="3.5"/><circle cx="6" cy="6.5" r="1"/><circle cx="18" cy="17.5" r="1"/></symbol>
+ <symbol id="wifi" viewBox="0 0 24 24"><path d="M2 8q10-9 20 0M5 12q7-6 14 0M8 16q4-3 8 0M11 20q1-1 2 0"/></symbol>
+ <symbol id="battery" viewBox="0 0 24 24"><rect x="1" y="6" width="19" height="12" rx="3"/><path d="M23 10v4M4 9h12v6H4z" fill="currentColor"/></symbol>
+ <symbol id="bell" viewBox="0 0 24 24"><path d="M5 11q0-7 7-7m6 6q0 4 3 7H3q2-2 2-6M10 20q2 3 4 0"/><circle cx="18" cy="5" r="3" fill="currentColor" stroke="none"/></symbol>
+ <symbol id="pending" viewBox="0 0 24 24"><path d="M5 6h14M5 12h14M5 18h14" stroke-width="3.6"/></symbol>
+ <symbol id="running" viewBox="0 0 24 24"><path d="M9 6h.01M15 12h.01M9 18h.01" stroke-width="5"/></symbol>
+ <symbol id="check" viewBox="0 0 24 24"><path d="m5 12 5 5 9-10" stroke-width="2.6"/></symbol>
+ <symbol id="reset" viewBox="0 0 24 24"><path d="M4 11a8 8 0 1 1 2 7M4 5v6h6"/></symbol>
+ <symbol id="help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9 9a3 3 0 1 1 4.5 2.6Q12 12 12 14m0 3h.01"/></symbol>
+ <symbol id="x" viewBox="0 0 24 24"><path d="M5 5 19 19M5 19 19 5"/></symbol>
+ <symbol id="notes" viewBox="0 0 24 24"><path d="M9 5H4v15h16v-5M10 11 19 2l3 3-9 9-4 1z"/></symbol>
+ <symbol id="loupe" viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></symbol>
+ <symbol id="play" viewBox="0 0 24 24"><path d="M6 4v16l13-8z" fill="currentColor"/></symbol>
+ <symbol id="pause" viewBox="0 0 24 24"><path d="M8 5v14M16 5v14" stroke-width="4"/></symbol>
+</svg>
+<main>
+ <div id="canvas">
+  <section id="scene-desk" aria-label="Mac 工作桌面">
+   <div class="system"><img src="../icon.svg" alt=""><b>Kajo</b><span>多 Agent 侧栏</span><i></i><span>模拟桌面</span><svg><use href="#battery"/></svg><svg><use href="#wifi"/></svg><svg><use href="#sliders"/></svg><span>周五  10:24</span></div>
+   <div class="notes">
+    <aside>
+     <div class="lights"><i></i><i></i><i></i></div>
+     <small>今天</small><div id="list"></div>
+    </aside>
+    <article>
+     <header><svg><use href="#notes"/></svg> 备忘录</header>
+     <div id="paper"></div>
+    </article>
+   </div>
+   <div class="desk-help caption"></div>
+   <div class="mount"></div>
+  </section>
+  <section id="scene-edge" aria-label="屏幕边缘特写">
+   <a class="native-demo" href="../index.html">实机演示 ↗</a>
+   <div class="hardware"><div class="monitor">
+    <div class="system"><i></i><svg><use href="#battery"/></svg><svg><use href="#wifi"/></svg><svg><use href="#loupe"/></svg><svg><use href="#sliders"/></svg>周五  10:24</div>
+    <div class="mount"></div>
+   </div></div>
+   <article class="story">
+    <div class="brand"><img src="../icon.svg" alt="">Kajo</div>
+    <h2>只在需要你时<br>亮一下。</h2>
+    <p>Mac 上的多 Agent 侧栏</p>
+    <div id="chapters"></div>
+    <div class="caption"></div>
+   </article>
+  </section>
+  <section id="scene-map" aria-label="光轨图解">
+   <header><div class="brand"><img src="../icon.svg" alt="">Kajo</div><span>一条光轨，四种状态</span></header>
+   <div id="anatomy"></div>
+   <div class="mount"></div>
+   <button id="foldMap">回到图解</button>
+   <div class="caption"></div>
+  </section>
+  <section id="scene-film" aria-label="窗口收拢演示">
+   <header><div class="brand"><img src="../icon.svg" alt="">Kajo</div><span>macOS 原生多 Agent 侧栏</span></header>
+   <div class="laptop">
+    <div class="display">
+     <div class="notch"></div>
+     <div class="system"><b>Kajo</b> <span>模拟桌面</span><i></i><svg><use href="#wifi"/></svg><svg><use href="#battery"/></svg>10:24</div>
+     <div id="apps"></div>
+     <div class="mount"></div>
+    </div><div class="base"></div>
+   </div>
+   <div class="transport"><button id="playback"></button><div id="timeline"></div></div>
+  </section>
+ </div>
+ <div id="widget">
+  <div class="deck">
+   <button class="band glass" id="label"></button>
+   <div id="cards"></div>
+   <button class="band glass" id="other"></button>
+   <div class="meter"><i></i></div>
+  </div>
+  <div class="rail glass">
+   <button data-lane="0" aria-label="需要介入" class="cap"></button>
+   <button data-lane="1" aria-label="待查看" class="blue"></button>
+   <button data-lane="2" aria-label="运行中" class="green"></button>
+   <button data-lane="3" aria-label="最近查看" class="history"><svg><use href="#clock"/></svg></button>
+  </div>
+ </div>
+</main>
+<nav aria-label="浏览方案">
+ <button aria-label="上一版" id="prev"><svg><use href="#left"/></svg></button>
+ <button id="menu" aria-label="选择方案"></button>
+ <button aria-label="下一版" id="next"><svg><use href="#right"/></svg></button>
+ <i></i>
+ <button id="fold" title="收起或展开侧栏" aria-label="收起或展开侧栏"><svg><use href="#panel"/></svg></button>
+ <button id="again" title="重置本次演示" aria-label="重置本次演示"><svg><use href="#reset"/></svg></button>
+ <button id="helpButton" aria-label="操作说明"><svg><use href="#help"/></svg></button>
+</nav>
+<div id="notice" role="status"></div>
+<dialog id="guide">
+ <form method="dialog"><button aria-label="关闭"><svg><use href="#x"/></svg></button></form>
+ <h2>Kajo</h2>
+ <div id="pages"></div>
+ <div id="help"><p>点击光轨的暖光、蓝杠、绿点或时钟切换分区。悬停可预览，移开后自动收起。点击固定，再点收起。</p>
+ <p>滚轮或上下拖动可以翻卡。向右推一张蓝卡就能签收，签收后可在时钟里找回。其他分区右推只翻页。</p>
+ <p>键盘 ← → 切换方案，↑ ↓ 翻卡，Esc 收起。</p>
+ <p>网页按 Mac 客户端 v23 复现。所有数据和处理操作均为模拟，不连接真实会话。</p></div>
+ <a href="../editions/">对比上一组字标海报 ↗</a>
+</dialog>
+</body>
+</html>

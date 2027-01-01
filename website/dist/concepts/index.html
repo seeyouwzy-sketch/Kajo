@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Kajo · 多 Agent 侧栏设计预览</title>
+  <link rel="icon" href="../icon.svg">
+  <link rel="stylesheet" href="concepts.css">
+  <script defer src="concepts.js"></script>
+</head>
+<body data-scene="mix">
+  <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <symbol id="play" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M5 5a2 2 0 0 1 3-1.7l12 7a2 2 0 0 1 0 3.4l-12 7A2 2 0 0 1 5 19Z"/></symbol>
+    <symbol id="stop" viewBox="0 0 24 24"><rect fill="currentColor" x="6" y="6" width="12" height="12" rx="2"/></symbol>
+    <symbol id="recent" viewBox="0 0 24 24"><path d="M3 11a9 9 0 1 1 2 7M1 9l2 3 3-2m6-3v5l3 3"/></symbol>
+    <symbol id="close" viewBox="0 0 24 24"><path d="M6 6l12 12M6 18 18 6"/></symbol>
+    <symbol id="up" viewBox="0 0 24 24"><path d="M5 19 19 5M6 5h13v13"/></symbol>
+    <symbol id="check" viewBox="0 0 24 24"><path d="m5 12 4 4 10-10"/></symbol>
+    <symbol id="mac" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M2 19h20"/></symbol>
+    <symbol id="return" viewBox="0 0 24 24"><path d="M20 6v6a2 2 0 0 1-2 2H4m5-5-5 5 5 5"/></symbol>
+  </svg>
+  <header>
+    <a class="brand" href="../" aria-label="返回 Kajo 原版"><img src="../icon.svg" alt="">Kajo</a>
+    <nav>
+      <button data-info="how">工作原理</button>
+      <button data-info="about">关于 Kajo <svg><use href="#up"/></svg></button>
+    </nav>
+  </header>
+  <main>
+    <section class="copy">
+      <div class="eyebrow"><svg><use href="#mac"/></svg>macOS 原生多 Agent 侧栏</div>
+      <h1>让 <em>Agent</em> 忙碌，<br>让桌面安静。</h1>
+      <p>谁还在跑，谁已完成，谁在等你确认。<br>不用切换窗口，看一眼屏幕边缘。</p>
+      <div class="actions">
+        <button id="playback"><svg><use href="#play"/></svg><span>播放演示</span></button>
+        <button id="inspect">展开侧栏 <svg><use href="#return"/></svg></button>
+      </div>
+      <div id="caption" role="status">交互预览 · 使用模拟数据</div>
+    </section>
+    <section id="stage" aria-label="三项模拟任务和 Kajo 侧栏">
+      <div id="world">
+        <div class="floor"></div>
+        <div class="display">
+          <div class="desktop">
+            <div class="menubar" aria-hidden="true">
+              <span class="menulogo"></span>
+              <svg viewBox="0 0 32 18"><rect x="1" y="2" width="26" height="14" rx="4"/><path d="M30 7v4"/><rect x="4" y="5" width="19" height="8" rx="1" fill="currentColor"/></svg>
+              <svg viewBox="0 0 24 24" style="stroke-width:2.8"><path d="M2 8q10-9 20 0M5 12q7-6 14 0m-11 4q4-3 8 0m-4 4h.1"/></svg>
+              <svg><circle cx="10" cy="10" r="6.5"/><path d="m15 15 6 6"/></svg>
+              <svg><rect x="2" y="3" width="20" height="7" rx="3.5"/><rect x="2" y="14" width="20" height="7" rx="3.5"/><path d="M6 6.5h1m10 11h1" stroke-width="3"/></svg>
+              <span>周二  9:41</span>
+            </div>
+            <div class="editor" aria-hidden="true">
+              <div class="bar"><i></i> AuthView.swift <span>⌘</span></div>
+              <pre><b>import</b> SwiftUI
+
+<b>struct</b> <u>AuthView</u>: View {
+  @State <b>private var</b> user = User()
+
+  <b>var</b> body: <u>some View</u> {
+    VStack(spacing: <s>16</s>) {
+      WelcomeHeader()
+      LoginForm(user: $user)
+      Button(<s>"继续"</s>) {
+        auth.signIn(user)
+      }
+    }
+    .padding(<s>24</s>)
+  }
+}</pre>
+              <div class="console">✓ &nbsp; Build succeeded<br><span>Running AppTests…</span></div>
+            </div>
+          </div>
+        </div>
+        <svg id="lines" viewBox="0 0 740 600" aria-hidden="true"></svg>
+        <div id="agents"></div>
+        <div id="edge">
+          <div id="rail" role="group" aria-label="按状态查看任务">
+            <button data-filter="wait" aria-label="等待确认"><i></i></button>
+            <button data-filter="done" aria-label="已完成"><i></i><i></i><i></i></button>
+            <button data-filter="run" aria-label="运行中"></button>
+            <button data-filter="all" aria-label="查看全部任务"><svg><use href="#recent"/></svg></button>
+          </div>
+          <section id="detail" hidden aria-label="会话详情">
+            <div class="detail-top"><b></b><span>模拟任务</span><button aria-label="收起侧栏" id="collapse"><svg><use href="#close"/></svg></button></div>
+            <div id="items"></div>
+          </section>
+        </div>
+      </div>
+    </section>
+  </main>
+  <footer>
+    <div class="switch" aria-label="对比设计方向" role="group">
+      <a href="#a"><b>A</b> 微缩世界</a>
+      <a href="#b"><b>B</b> Mac 现场</a>
+      <a href="#c"><b>C</b> 多源光轨</a>
+      <a href="#mix"><b>B+C</b> 融合版</a>
+    </div>
+    <a class="original" href="../">原版 <svg><use href="#up"/></svg></a>
+  </footer>
+  <dialog id="how">
+    <form method="dialog"><button aria-label="关闭"><svg><use href="#close"/></svg></button></form>
+    <h2>视线留在手头的工作上。</h2>
+    <p>任务的状态沿着屏幕边缘排好。绿点在运行，蓝线有结果，顶端的暖光表示有事等你确认。</p>
+    <p>试着指向光轨的不同位置，或轻点任意一项任务。点下方的时钟就能回看全部三项任务。</p>
+  </dialog>
+  <dialog id="about">
+    <form method="dialog"><button aria-label="关闭"><svg><use href="#close"/></svg></button></form>
+    <img src="../icon.svg" alt="" width="48">
+    <h2>Kajo</h2>
+    <p>用 Swift 和 AppKit 为 Mac 打造的多 Agent 侧栏。目前接入版支持本机 Codex，面向 Apple 芯片与 macOS 14 及以上系统。</p>
+    <p>四个方案共用一组模拟任务，演示中的多来源接入仍是设计构想。网页不会读取真实会话。</p>
+    <small>来源标识使用 <a href="../marks/LICENSE.txt">Lobe Icons · MIT</a>。Kajo 是独立项目。</small>
+  </dialog>
+</body>
+</html>

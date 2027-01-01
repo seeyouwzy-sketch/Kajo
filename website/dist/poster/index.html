@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kajo · macOS 原生多 Agent 侧栏</title>
+<link rel="icon" href="../icon.svg"><link rel="stylesheet" href="layout.css"><link rel="stylesheet" href="poster.css">
+<script defer src="layout.js"></script>
+</head>
+<body data-view="2">
+<svg width="0" height="0" class="defs" aria-hidden="true">
+<symbol id="clock" viewBox="0 0 24 24"><path d="M3 11a9 9 0 1 1 2 7M1 9l2 3 3-2m6-3v5l3 3"/></symbol>
+<symbol id="next" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></symbol>
+<symbol id="fold" viewBox="0 0 24 24"><path d="M3 7h12l-4-4m4 4-4 4M3 17h12l-4-4m4 4-4 4M20 3v18"/></symbol>
+<symbol id="play" viewBox="0 0 24 24"><path d="M6 4q0-2 2-1l13 8q1.5 1 0 2L8 21q-2 1-2-1Z" fill="currentColor" stroke="none"/></symbol>
+<symbol id="pause" viewBox="0 0 24 24"><path d="M8 5v14m8-14v14" stroke-width="5"/></symbol>
+<symbol id="close" viewBox="0 0 24 24"><path d="M5 5l14 14M5 19 19 5"/></symbol>
+<symbol id="mac" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M2 19h20"/></symbol>
+</svg>
+<main>
+  <section id="desk" class="view" hidden>
+    <div class="wall"></div>
+    <div class="windows">
+      <button class="win wait" data-task="0">
+        <span class="chrome"><i></i><img src="../marks/codex.png" alt="">Codex</span>
+        <span class="winbody">
+          <span class="lab">AUTH / LOGIN</span>
+          <strong>合并登录改动</strong>
+          <span class="diff">− &nbsp;login(user)</span><span class="diff add">+ &nbsp;await login(user)</span>
+          <small><b></b>有一处冲突，等待确认</small>
+        </span>
+      </button>
+      <button class="win done" data-task="1">
+        <span class="chrome"><i></i><img src="../marks/antigravity.png" alt="">Antigravity</span>
+        <span class="winbody">
+          <span class="lab">DESIGN / THEME</span>
+          <strong>检查深色模式</strong>
+          <span class="swatches"><i></i><i></i><i></i><i></i><i></i><i></i></span>
+          <small><b></b>已修复 2 处对比度问题</small>
+        </span>
+      </button>
+      <button class="win run" data-task="2">
+        <span class="chrome"><i></i><img src="../marks/trae.png" alt="">TRAE</span>
+        <span class="winbody">
+          <span class="lab">CI / APP TESTS</span>
+          <strong>运行回归测试</strong>
+          <span class="meter"></span>
+          <small><b></b>正在检查离线同步 <span>18 / 32</span></small>
+        </span>
+      </button>
+    </div>
+    <div class="focus">
+      <p>macOS 原生多 Agent 侧栏</p>
+      <h1>把三个 Agent<br>收成一束光。</h1>
+      <button class="fold"><svg><use href="#fold"/></svg><span>收进 Kajo</span></button>
+    </div>
+    <div class="dock">
+      <button class="identity" data-about><img src="../icon.svg" alt="">Kajo</button>
+      <i></i>
+      <button data-task="0" aria-label="Codex"><img src="../marks/codex.png" alt=""></button>
+      <button data-task="1" aria-label="Antigravity"><img src="../marks/antigravity.png" alt=""></button>
+      <button data-task="2" aria-label="TRAE"><img src="../marks/trae.png" alt=""></button>
+    </div>
+  </section>
+  <section id="poster" class="view">
+    <div class="mesh"></div>
+    <button class="word" data-about aria-label="关于 Kajo"><svg><use href="#mac"/></svg>macOS 原生多 Agent 侧栏</button>
+    <h1 class="monument" aria-label="Kajo">
+      <svg viewBox="0 0 932 418" aria-hidden="true">
+        <defs>
+          <linearGradient id="graphite" x2=".1" y2="1">
+            <stop stop-color="#283349"/><stop offset=".38" stop-color="#141d30"/><stop offset="1" stop-color="#0a1020"/>
+          </linearGradient>
+          <linearGradient id="glass-stem" x1="0" y1=".95" x2=".47" y2="0">
+            <stop stop-color="#0a1020"/><stop offset=".35" stop-color="#101c30"/>
+            <stop offset=".7" stop-color="#173945"/><stop offset=".93" stop-color="#20375c"/><stop offset="1" stop-color="#38557b"/>
+          </linearGradient>
+        </defs>
+        <g fill="url(#graphite)" class="letters" fill-rule="evenodd">
+          <path d="M5 23H74V151L187 23H268L145 158L275 322H191L99 205L74 233V322H5Z"/>
+          <path d="M451 93H516V322H451V294Q425 328 376 328C313 328 266 278 266 208S313 87 376 87Q426 87 451 121ZM392 145C356 145 332 172 332 208S356 270 392 270C427 270 452 244 452 208S427 145 392 145Z"/>
+          <path d="M799 87C871 87 923 137 923 208C923 278 871 328 799 328C727 328 675 278 675 208C675 137 727 87 799 87ZM799 145C765 145 742 171 742 208C742 244 765 270 799 270C833 270 856 244 856 208C856 171 833 145 799 145Z"/>
+        </g>
+        <path fill="url(#glass-stem)" d="M565 104Q565 93 576 93H620Q631 93 631 104V306C631 379 594 410 526 410H494V353H523C553 353 565 341 565 309Z"/>
+      </svg>
+    </h1>
+    <div class="plus tl">+</div><div class="plus tr">+</div><div class="plus bl">+</div><div class="plus br">+</div>
+    <div class="legend">
+      <button class="wait" data-task="0"><img src="../marks/codex.png" alt="">Codex <small><b></b>待确认</small></button>
+      <button class="done" data-task="1"><img src="../marks/antigravity.png" alt="">Antigravity <small><b></b>已完成</small></button>
+      <button class="run" data-task="2"><img src="../marks/trae.png" alt="">TRAE <small><b></b>运行中</small></button>
+    </div>
+    <div class="strap"><h2>让 Agent 忙碌，让桌面安静。</h2>
+      <button class="try" data-task="3">查看 3 项模拟任务 <svg><use href="#next"/></svg></button>
+    </div>
+  </section>
+  <section id="score" class="view" hidden>
+    <canvas id="light" aria-hidden="true"></canvas>
+    <div class="headline">
+      <button data-about><img src="../icon.svg" alt="">Kajo <span>/</span> 多 Agent 侧栏</button>
+      <h2>三个 Agent，<em>一个</em>在等你。</h2>
+    </div>
+    <div id="signals"></div>
+    <div class="transport">
+      <button id="playback" aria-label="播放状态变化"><svg><use href="#play"/></svg></button>
+      <span id="timestamp">00:09</span><input type="range" id="seek" min="0" max="12" step=".01" value="9" aria-label="演示时间"><span>00:12</span>
+    </div>
+  </section>
+  <aside aria-label="Kajo 交互光轨">
+    <div class="rail">
+      <button data-task="0" aria-label="需要确认"><span></span></button>
+      <button data-task="1" aria-label="已完成"><i></i><i></i><i></i></button>
+      <button data-task="2" aria-label="运行中"></button>
+      <button data-task="3" aria-label="全部任务"><svg><use href="#clock"/></svg></button>
+    </div>
+    <div id="detail" hidden>
+      <div class="cap">模拟任务<button aria-label="关闭"><svg><use href="#close"/></svg></button></div>
+      <div id="content"></div>
+    </div>
+  </aside>
+</main>
+<nav aria-label="构图切换">
+  <button aria-label="上一版"><svg><use href="#next"/></svg></button>
+  <span>02 / 03</span>
+  <button aria-label="下一版"><svg><use href="#next"/></svg></button>
+</nav>
+<dialog>
+<form method="dialog"><button aria-label="关闭"><svg><use href="#close"/></svg></button></form>
+<img width="50" src="../icon.svg" alt="">
+<h2>Kajo</h2>
+<p>Mac 原生多 Agent 侧栏。绿点表示运行中，蓝线代表已有结果，暖光提示有任务在等你。</p>
+<p>这是交互构图研究。当前接入版支持本机 Codex，页面里的任务和多来源均为模拟。演示不会读写本机窗口或会话。</p>
+<small>用 ← → 键切换方案。示例标识来自 <a href="../marks/LICENSE.txt">Lobe Icons · MIT</a>。</small>
+</dialog>
+</body>
+</html>

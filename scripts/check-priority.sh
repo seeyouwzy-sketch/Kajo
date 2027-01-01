@@ -2,7 +2,7 @@
 # Compile the actual readers, monitor and projection, then run isolated fixtures.
 # No app launch, remote services, real accounts, or installed data are required.
 set -euo pipefail
-cd "${0:A:h:h}"
+cd "${0:A:h:h}/src/GlowRailLab"
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/Kajo-priority.XXXXXXXX")
 tmp=${tmp:A}
 trap 'rm -rf "$tmp"' EXIT
@@ -13,7 +13,7 @@ cases=(storage recovery corrupt optional workbuddy codex zcode antigravity suspe
        codex-items codex-recheck codex-preflight codex-active codex-preview)
 if (( $# )); then cases=("$@"); fi
 xcrun swiftc -whole-module-optimization -swift-version 5 -target arm64-apple-macosx14.0 \
-  -module-name KajoPriorityChecks src/*/**/*.swift Tests/PriorityChecks/*.swift -o "$tmp/Check"
+  -module-name KajoPriorityChecks -D KAJO_PRIORITY_CHECKS src/**/*.swift PriorityChecks/*.swift -o "$tmp/Check"
 policy='(version 1)(allow default)(deny network*)
 (deny file-write* (require-all (require-not (subpath (param "AREA"))) (require-not (literal "/dev/null"))))
 (deny file-read* (require-all (subpath (param "REALHOME")) (require-not (subpath (param "AREA")))))'

@@ -1,0 +1,63 @@
+name: Kajo
+options:
+  xcodeVersion: "16.0"
+  deploymentTarget:
+    macOS: "14.0"
+targets:
+  Kajo:
+    type: application
+    platform: macOS
+    sources:
+      - path: src/GlowRailLab/src
+        type: syncedFolder
+      - src/GlowRailLab/panel.html
+      - src/GlowRailLab/Agent-Visor-LICENSE.txt
+      - path: src/GlowRailLab/marks
+        type: folder
+    settings:
+      base:
+        ARCHS: arm64
+        SWIFT_VERSION: "5.0"
+        PRODUCT_BUNDLE_IDENTIFIER: local.sessionsidebar.glowrail23
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_LSUIElement: YES
+        INFOPLIST_KEY_CFBundleIconFile: Kajo.icns
+        INFOPLIST_KEY_NSAppleEventsUsageDescription: "点击 Codex CLI 会话时，Kajo 需要选择原终端窗口、标签页和分屏。"
+        CURRENT_PROJECT_VERSION: 1
+        CODE_SIGNING_ALLOWED: NO
+        ENABLE_DEBUG_DYLIB: NO
+        ZSTD_PREFIX: /opt/homebrew/opt/zstd
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) KAJO_ZSTD"
+        SWIFT_OBJC_BRIDGING_HEADER: "$(ZSTD_PREFIX)/include/zstd.h"
+        OTHER_LDFLAGS: "$(inherited) $(ZSTD_PREFIX)/lib/libzstd.a"
+    postBuildScripts:
+      - name: Copy Zstandard license and generate icon
+        inputFiles:
+          - "$(ZSTD_PREFIX)/LICENSE"
+          - "$(SRCROOT)/website/dist/icon.svg"
+        outputFiles:
+          - "$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/Zstandard-LICENSE.txt"
+          - "$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/Kajo.icns"
+        script: |
+          set -eu
+          cp "$SCRIPT_INPUT_FILE_0" "$SCRIPT_OUTPUT_FILE_0"
+          icons="$DERIVED_FILE_DIR/Kajo.iconset"
+          mkdir -p "$icons"
+          for side in 16 32 128 256 512; do
+            for scale in 1 2; do
+              size=$((side * scale))
+              suffix=""
+              if [ "$scale" = 2 ]; then suffix="@2x"; fi
+              sips -s format png -z "$size" "$size" "$SCRIPT_INPUT_FILE_1" --out "$icons/icon_${side}x${side}${suffix}.png" >/dev/null
+            done
+          done
+          iconutil -c icns "$icons" -o "$SCRIPT_OUTPUT_FILE_1"
+schemes:
+  Kajo:
+    build:
+      targets:
+        Kajo: all
+    run:
+      config: Debug
+      commandLineArguments:
+        "--simulate": true

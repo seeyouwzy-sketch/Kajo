@@ -1,0 +1,13 @@
+build/
+*.app/
+.build/
+.DS_Store
+*.dSYM/
+会话列表示例.png
+悬浮条示例.png
+
+/src/GlowRailLab/TextFlow
+/src/GlowRailLab/*.zip
+
+xcuserdata/
+*.xcuserstate

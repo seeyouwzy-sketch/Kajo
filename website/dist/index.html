@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#000000">
+  <meta name="description" content="Kajo 是 macOS 原生多 Agent 侧栏。在屏幕边缘查看等待确认的请求、结果和进度。">
+  <link rel="icon" href="icon.svg">
+  <title>Kajo · macOS 原生多 Agent 侧栏</title>
+  <link rel="stylesheet" href="edge/edge.css">
+  <script defer src="edge/edge.js"></script>
+</head>
+<body>
+<main>
+  <figure aria-label="Kajo 原生客户端演示，使用模拟会话">
+    <div class="display">
+      <div class="bar" aria-hidden="true">
+        <svg viewBox="0 0 27 16"><rect x="1" y="2" width="22" height="12" rx="3"/><rect x="3" y="4" width="17" height="8" rx="1.5" fill="currentColor" stroke="none"/><path d="M25.5 6.5v3"/></svg>
+        <svg viewBox="0 0 20 16" class="wifi"><path d="M1 4q9-7 18 0M4 7.5q6-4.7 12 0M7 11q3-2.4 6 0M9.7 14.1h.6"/></svg>
+        <svg viewBox="0 0 18 18"><circle cx="7.3" cy="7.3" r="5.6"/><path d="m12 12 4 4"/></svg>
+        <svg viewBox="0 0 20 18" fill="currentColor" stroke="none"><path fill-rule="evenodd" d="M5 1h10a3.5 3.5 0 1 1 0 7H5a3.5 3.5 0 1 1 0-7M5 2.3a2.2 2.2 0 1 0 0 4.4 2.2 2.2 0 1 0 0-4.4M5 10h10a3.5 3.5 0 1 1 0 7H5a3.5 3.5 0 1 1 0-7M15 11.3a2.2 2.2 0 1 0 0 4.4 2.2 2.2 0 1 0 0-4.4"/></svg>
+        <span>周五　10:24</span>
+      </div>
+      <div class="stage">
+        <video id="demo" muted playsinline loop preload="metadata" disablepictureinpicture
+          width="1632" height="1348" poster="edge/poster.webp" src="edge/kajo.mp4"
+          aria-label="侧栏呼吸光、任务完成、右推签收、运行进度和最近查看"></video>
+      </div>
+    </div>
+    <button type="button" id="play" aria-controls="demo" aria-label="播放演示">
+      <svg viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+        <path class="play" d="M5 3.6q0-1 1-.5l10 6.3q.9.6 0 1.2L6 17q-1 .5-1-.5Z"/>
+        <path class="pause" d="M5 4h3v12H5zM12 4h3v12h-3z"/>
+      </svg>
+    </button>
+    <a class="fallback" hidden href="edge/kajo.mp4">打开实机演示</a>
+  </figure>
+
+  <header>
+    <h1><span class="sr-only">Kajo · </span>最好的多 Agent<br>侧边栏工具</h1>
+    <p>极简。克制。为 Mac 而生。</p>
+    <div class="chapters" role="group" aria-label="按状态查看演示">
+      <button type="button" data-time="0" data-still="1.5" aria-controls="demo" title="等待你的确认">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 11q0-7 7-7m6 6q0 4 3 7H3q2-2 2-6M10 20q2 3 4 0"/><circle cx="18" cy="5" r="3" fill="currentColor" stroke="none"/></svg>
+        待确认
+      </button>
+      <button type="button" data-time="3.15" data-still="4" aria-controls="demo" title="任务失败，需要排查">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10.2 4q1.8-3 3.6 0L22 18q1.1 2-1.2 2H3.2Q1 20 2 18ZM12 9v4m0 3h.01"/></svg>
+        失败
+      </button>
+      <button type="button" data-time="5.55" data-still="8.6" aria-controls="demo" title="任务已完成，右推卡片即可签收">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16" stroke-width="3.2"/></svg>
+        完成未读
+      </button>
+      <button type="button" data-time="12.5" data-still="13.4" aria-controls="demo" title="圆环内显示正在运行的会话数">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path stroke-width="2.4" d="M17 20a9.5 9.5 0 1 1 4.2-6.3"/><circle cx="12" cy="12" r="2" fill="currentColor" stroke="none"/></svg>
+        运行中
+      </button>
+    </div>
+  </header>
+
+  <svg class="word" viewBox="0 -4 280 1348" fill="currentColor" fill-rule="evenodd" aria-hidden="true">
+    <defs>
+      <radialGradient id="sun" cx=".25" cy=".14" r=".95">
+        <stop stop-color="#fffdd3"/><stop offset=".31" stop-color="#ffe584"/>
+        <stop offset=".67" stop-color="#ff985d"/><stop offset="1" stop-color="#ff4d4e"/>
+      </radialGradient>
+      <linearGradient id="rail" x1=".1" y1="0" x2=".35" y2="1">
+        <stop stop-color="#fbfbfc"/><stop offset=".49" stop-color="#e0e8f4"/><stop offset="1" stop-color="#f7f8f9"/>
+      </linearGradient>
+    </defs>
+    <g transform="translate(0 -23)"><path d="M5 23H74V151L187 23H268L145 158L275 322H191L99 205L74 233V322H5Z"/></g>
+    <g transform="translate(-251 262)"><path d="M451 93H516V322H451V294Q425 328 376 328C313 328 266 278 266 208S313 87 376 87Q426 87 451 121ZM392 145C356 145 332 172 332 208S356 270 392 270C427 270 452 244 452 208S427 145 392 145Z"/></g>
+    <g transform="translate(-444 640)">
+      <path fill="url(#rail)" d="M565 104Q565 93 576 93H620Q631 93 631 104V306C631 379 594 410 526 410H494V353H523C553 353 565 341 565 309Z"/>
+      <circle cx="598" cy="36" r="36" fill="url(#sun)"/>
+      <g fill="#3679d6">
+        <rect x="576" y="121" width="44" height="7.5" rx="3.75"/>
+        <rect x="580" y="135.5" width="36" height="7.5" rx="3.75"/>
+        <rect x="580" y="150" width="36" height="7.5" rx="3.75"/>
+      </g>
+      <path fill="none" stroke="#138761" stroke-width="6" d="M609 223a20 20 0 1 1 8-12"/>
+      <circle fill="#138761" cx="598" cy="206" r="4.3"/>
+      <path fill="none" stroke="#1f2636" stroke-width="5" d="M580 267a18 18 0 1 1 4 14M574 261l6 7 7-6m11-5v12l6 6"/>
+    </g>
+    <g transform="translate(-659 1012)"><path d="M799 87C871 87 923 137 923 208C923 278 871 328 799 328C727 328 675 278 675 208C675 137 727 87 799 87ZM799 145C765 145 742 171 742 208C742 244 765 270 799 270C833 270 856 244 856 208C856 171 833 145 799 145Z"/></g>
+  </svg>
+</main>
+</body>
+</html>
