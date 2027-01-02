@@ -24,20 +24,22 @@ Keep your AI sessions at the edge of your Mac screen. See which agents are still
 
 ## Supported agents
 
-All eight Mac clients show your prompt, running status and unread replies. Hover over a card to read the reply without marking it as read.
+✓ Supported　✗ Unsupported　? Unverified　✓* Partially supported
 
-| Desktop client | Clicking a card opens | Reading in the app clears the alert | Quota display |
-| --- | --- | --- | --- |
-| Codex | Exact conversation | Yes | Yes |
-| Antigravity | App only | Yes | Yes |
-| Grok Build | App only | No | — |
-| MiniMax Code | App only | No | Yes |
-| TRAE CN | App only | No | Yes |
-| WorkBuddy | Exact conversation | Yes | — |
-| ZCode | Workspace confirmation | Yes | — |
-| Kimi Code | Exact conversation | Unverified | Yes |
+| Desktop client | Running | Unread reply | Hover preview | Needs input | Failure alert | Exact jump | Read sync | Quota |
+| --- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| Codex | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Antigravity | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ | ✓ | ✓ |
+| Grok Build | ✓ | ✓ | ✓ | ? | ✓ | ? | ? | ✗ |
+| MiniMax Code | ✓ | ✓ | ✓ | ✓* | ✓ | ✗ | ? | ✓ |
+| TRAE CN | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ | ✗ | ✓ |
+| WorkBuddy | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ |
+| ZCode | ✓ | ✓ | ✓ | ✓* | ✓ | ? | ✓ | ✗ |
+| Kimi Code | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ? | ✓ |
 
-Quota display requires current usage data from the client. A dash means Kajo has no quota integration for that client.
+- **Needs input** covers approvals and questions. MiniMax Code and ZCode detected questions but missed some approvals. Failure alerts include isolated replay tests.
+- **Exact jump** opens the matching conversation. Antigravity, MiniMax Code and TRAE CN open the app. Grok Build opened the app only, and ZCode showed a workspace prompt. Exact navigation remains unverified for both.
+- **Read sync** clears the alert when you read the reply in the original app. Hovering in Kajo leaves it unread. **Quota** requires valid usage data from the client.
 
 This repository now includes the [full Kajo desktop app for macOS](src/GlowRailLab/), including the edge glow, Cover Flow cards, hover reader, and token usage badge. [Build and launch Kajo](#1-build-and-launch-kajo) on your Mac.
 
